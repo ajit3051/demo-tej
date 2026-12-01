@@ -58,6 +58,12 @@
            $dateCondition = "DATE(COALESCE(created_date, purchage_date)) = '{$currentDate}'";
        }
 
+       $ctx = get_current_store_context();
+       $params = '';
+       $fields = array();
+       $storeFilter = build_store_filter_sql('tbl_bill', '', $params, $fields, $ctx);
+       $storeWhere = !empty($storeFilter) ? " AND " . $storeFilter : "";
+
        $sql = "SELECT 
            pm.mode AS payment_mode,
            COALESCE(SUM(CASE WHEN b.pay_mode = pm.mode OR (b.pay_mode = 'DUAL' AND ((pm.mode = 'CASH' AND b.bill_cash > 0) OR (pm.mode = 'UPI' AND b.bill_upi > 0) OR (pm.mode = 'CARD' AND b.bill_card > 0) OR (pm.mode = 'CREDIT' AND b.bill_credit > 0))) THEN b.total_qty ELSE 0 END), 0) AS total_qty,
@@ -84,13 +90,13 @@
                MAX(CAST(NULLIF(pay_card, '') AS DECIMAL(10,2))) as bill_card,
                MAX(CAST(NULLIF(pay_credit, '') AS DECIMAL(10,2))) as bill_credit
            FROM tbl_bill
-           WHERE {$dateCondition}
+           WHERE {$dateCondition} {$storeWhere}
            GROUP BY bill_number
        ) b ON (b.pay_mode = pm.mode OR (pm.mode = 'CASH' AND b.bill_cash > 0) OR (pm.mode = 'UPI' AND b.bill_upi > 0) OR (pm.mode = 'CARD' AND b.bill_card > 0) OR (pm.mode = 'CREDIT' AND b.bill_credit > 0))
        GROUP BY pm.mode
        ORDER BY FIELD(pm.mode, 'CASH', 'UPI', 'CARD', 'CREDIT')";
 
-       $query = $db->select($sql);
+       $query = empty($fields) ? $db->select($sql) : $db->select($sql, $params, $fields);
 
        return $query;
    }

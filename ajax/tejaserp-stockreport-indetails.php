@@ -25,29 +25,45 @@ if ($formId == 'latestsearchForm') {
     $effective_to_date   = $to_date;
 }
 
+$ctx = get_current_store_context();
 $params = '';
 $fields = array();
 
+$tpPriorStoreFilter = build_store_filter_sql('tbl_purchase', '', $params, $fields, $ctx);
 // 1. Prior purchases subquery (purchases BEFORE effective_from_date)
 if (!empty($effective_from_date)) {
-    $tp_prior_sql = "SELECT barcode_number, SUM(qty) AS prior_purch_qty FROM tbl_purchase WHERE DATE(purchage_date) < ? GROUP BY barcode_number";
+    $tp_prior_where = "WHERE status = 'success' AND DATE(purchage_date) < ?";
+    if (!empty($tpPriorStoreFilter)) {
+        $tp_prior_where .= " AND " . $tpPriorStoreFilter;
+    }
+    // Note: build_store_filter_sql already appended store params BEFORE effective_from_date if called first,
+    // so reset and build in exact SQL placeholder order:
+    $params = '';
+    $fields = array();
     $params .= 's';
     $fields[] = $effective_from_date;
+    $tpPriorFilter = build_store_filter_sql('tbl_purchase', '', $params, $fields, $ctx);
+    $tp_prior_where = "WHERE status = 'success' AND DATE(purchage_date) < ?" . (!empty($tpPriorFilter) ? " AND " . $tpPriorFilter : "");
+    $tp_prior_sql = "SELECT barcode_number, SUM(GREATEST(0, CAST(qty AS SIGNED) - transferred_qty)) AS prior_purch_qty FROM tbl_purchase $tp_prior_where GROUP BY barcode_number";
 } else {
+    $params = '';
+    $fields = array();
     $tp_prior_sql = "SELECT barcode_number, 0 AS prior_purch_qty FROM tbl_purchase WHERE 1=0 GROUP BY barcode_number";
 }
 
 // 2. Prior sales subquery (sales BEFORE effective_from_date)
 if (!empty($effective_from_date)) {
-    $tb_prior_sql = "SELECT barcode_number, SUM(qty) AS prior_sale_qty FROM tbl_bill WHERE DATE(purchage_date) < ? GROUP BY barcode_number";
     $params .= 's';
     $fields[] = $effective_from_date;
+    $tbPriorFilter = build_store_filter_sql('tbl_bill', '', $params, $fields, $ctx);
+    $tb_prior_where = "WHERE DATE(purchage_date) < ?" . (!empty($tbPriorFilter) ? " AND " . $tbPriorFilter : "");
+    $tb_prior_sql = "SELECT barcode_number, SUM(qty) AS prior_sale_qty FROM tbl_bill $tb_prior_where GROUP BY barcode_number";
 } else {
     $tb_prior_sql = "SELECT barcode_number, 0 AS prior_sale_qty FROM tbl_bill WHERE 1=0 GROUP BY barcode_number";
 }
 
 // 3. Current purchases subquery (purchases DURING effective date range)
-$tp_curr_where = "WHERE 1=1";
+$tp_curr_where = "WHERE status = 'success'";
 if (!empty($effective_from_date)) {
     $tp_curr_where .= " AND DATE(purchage_date) >= ?";
     $params .= 's';
@@ -58,7 +74,11 @@ if (!empty($effective_to_date)) {
     $params .= 's';
     $fields[] = $effective_to_date;
 }
-$tp_curr_sql = "SELECT barcode_number, SUM(qty) AS purch_qty FROM tbl_purchase $tp_curr_where GROUP BY barcode_number";
+$tpCurrFilter = build_store_filter_sql('tbl_purchase', '', $params, $fields, $ctx);
+if (!empty($tpCurrFilter)) {
+    $tp_curr_where .= " AND " . $tpCurrFilter;
+}
+$tp_curr_sql = "SELECT barcode_number, SUM(GREATEST(0, CAST(qty AS SIGNED) - transferred_qty)) AS purch_qty FROM tbl_purchase $tp_curr_where GROUP BY barcode_number";
 
 // 4. Current sales subquery (sales DURING effective date range)
 $tb_curr_where = "WHERE 1=1";
@@ -72,7 +92,19 @@ if (!empty($effective_to_date)) {
     $params .= 's';
     $fields[] = $effective_to_date;
 }
+$tbCurrFilter = build_store_filter_sql('tbl_bill', '', $params, $fields, $ctx);
+if (!empty($tbCurrFilter)) {
+    $tb_curr_where .= " AND " . $tbCurrFilter;
+}
 $tb_curr_sql = "SELECT barcode_number, SUM(qty) AS sale_qty, SUM(amount) AS sale_amt, MAX(purchage_date) AS sale_date FROM tbl_bill $tb_curr_where GROUP BY barcode_number";
+
+// Store filter for main TP subquery (appears FIRST in SQL before LEFT JOINs, so prepend its params!)
+$tpMainParams = '';
+$tpMainFields = array();
+$tpMainFilter = build_store_filter_sql('tbl_purchase', '', $tpMainParams, $tpMainFields, $ctx);
+$tpMainWhere = "WHERE status = 'success'" . (!empty($tpMainFilter) ? " AND " . $tpMainFilter : "");
+$params = $tpMainParams . $params;
+$fields = array_merge($tpMainFields, $fields);
 
 // Construct Base Report Query
 $reportQuery = "SELECT 
@@ -136,6 +168,7 @@ FROM (
         MAX(store_name) AS store_name,
         MAX(location) AS location
     FROM tbl_purchase 
+    $tpMainWhere
     GROUP BY barcode_number
 ) AS TP
 LEFT JOIN tbl_item_master AS IM ON TRIM(IM.item_name) = TRIM(TP.item_name)

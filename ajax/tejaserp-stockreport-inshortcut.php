@@ -66,6 +66,27 @@ if ($exportType) {
         sale_date';
 }
 
+$ctx = get_current_store_context();
+$tpSubParams = '';
+$tpSubFields = array();
+$tpSubFilter = build_store_filter_sql('tbl_purchase', '', $tpSubParams, $tpSubFields, $ctx);
+$tpSubWhere = " WHERE status = 'success'";
+if (!empty($tpSubFilter)) {
+    $tpSubWhere .= " AND " . $tpSubFilter;
+}
+
+$tbJoinParams = '';
+$tbJoinFields = array();
+$tbJoinFilter = build_store_filter_sql('tbl_bill', 'TB', $tbJoinParams, $tbJoinFields, $ctx);
+$tbJoinOn = "TB.barcode_number = TP.barcode_number";
+if (!empty($tbJoinFilter)) {
+    $tbJoinOn .= " AND " . $tbJoinFilter;
+}
+
+// Merge params/fields in exact SQL placeholder order: TP subquery -> TB join -> WHERE
+$params = $tpSubParams . $tbJoinParams;
+$fields = array_merge($tpSubFields, $tbJoinFields);
+
 // Subquery to compile calculated totals first
 $baseQuery = "SELECT 
     TP.id, 
@@ -77,7 +98,7 @@ $baseQuery = "SELECT
     TP.gst_type, 
     TP.item_name, 
     TP.article_no, 
-    IM.item_code,
+    MAX(IM.item_code) AS item_code,
     TP.category, 
     TP.item_type, 
     TP.rate, 
@@ -87,31 +108,32 @@ $baseQuery = "SELECT
     TP.location,
     TP.total_qty AS qty, 
     COALESCE(SUM(TB.qty), 0) AS used_qty, 
-    (TP.total_qty - COALESCE(SUM(TB.qty), 0)) AS bal_qty,
-    TB.purchage_date AS sale_date
+    GREATEST(0, TP.total_qty - COALESCE(SUM(TB.qty), 0)) AS bal_qty,
+    MAX(TB.purchage_date) AS sale_date
 FROM (
     SELECT 
-        id, 
-        created_date,
-        purchage_date, 
+        MAX(id) AS id, 
+        MAX(created_date) AS created_date,
+        MAX(purchage_date) AS purchage_date, 
         barcode_number, 
-        invoice_number, 
-        account_name, 
-        gst_type, 
-        item_name, 
-        article_no,
-        category, 
-        item_type, 
-        rate, 
-        status, 
-        s_code, 
-        store_name,
-        location, 
-        SUM(qty) AS total_qty
-    FROM tbl_purchase 
+        MAX(invoice_number) AS invoice_number, 
+        MAX(account_name) AS account_name, 
+        MAX(gst_type) AS gst_type, 
+        MAX(item_name) AS item_name, 
+        MAX(article_no) AS article_no,
+        MAX(category) AS category, 
+        MAX(item_type) AS item_type, 
+        MAX(rate) AS rate, 
+        MAX(status) AS status, 
+        MAX(s_code) AS s_code, 
+        MAX(store_name) AS store_name,
+        MAX(location) AS location, 
+        SUM(GREATEST(0, CAST(qty AS SIGNED) - transferred_qty)) AS total_qty
+    FROM tbl_purchase
+    $tpSubWhere
     GROUP BY barcode_number
 ) AS TP 
-LEFT JOIN tbl_bill AS TB ON TB.barcode_number = TP.barcode_number 
+LEFT JOIN tbl_bill AS TB ON $tbJoinOn
 LEFT JOIN tbl_item_master AS IM ON IM.item_name = TP.item_name
 WHERE TP.id > 0";
 

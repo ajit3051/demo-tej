@@ -1845,7 +1845,29 @@ while ($z = $szRes->fetch_assoc()) {
                            </div>
                            <div class="item-cards-grid" id="itemCardsGrid">
                               <?php
-                                 $cardsQuery = $db->select("
+                                 $cardCtx = get_current_store_context();
+                                 $cardParams = '';
+                                 $cardFields = array();
+
+                                 $subPurFilter = build_store_filter_sql('tbl_purchase', 'tp2', $cardParams, $cardFields, $cardCtx);
+                                 $subPurWhere = "tp2.barcode_number = p.barcode_number AND tp2.status = 'success'";
+                                 if (!empty($subPurFilter)) {
+                                    $subPurWhere .= " AND " . $subPurFilter;
+                                 }
+
+                                 $subBillFilter = build_store_filter_sql('tbl_bill', 'tb2', $cardParams, $cardFields, $cardCtx);
+                                 $subBillWhere = "tb2.barcode_number = p.barcode_number";
+                                 if (!empty($subBillFilter)) {
+                                    $subBillWhere .= " AND " . $subBillFilter;
+                                 }
+
+                                 $mainPurFilter = build_store_filter_sql('tbl_purchase', 'p', $cardParams, $cardFields, $cardCtx);
+                                 $mainPurWhere = "p.status = 'success' AND p.barcode_number IS NOT NULL AND p.barcode_number != ''";
+                                 if (!empty($mainPurFilter)) {
+                                    $mainPurWhere .= " AND " . $mainPurFilter;
+                                 }
+
+                                 $cardsSql = "
                                     SELECT 
                                        p.barcode_number,
                                        MAX(p.article_no) AS article_no,
@@ -1853,13 +1875,16 @@ while ($z = $szRes->fetch_assoc()) {
                                        MAX(p.sp) AS sp,
                                        MAX(p.mrp) AS mrp,
                                        MAX(p.category) AS category,
-                                       COALESCE((SELECT SUM(qty) FROM tbl_purchase WHERE barcode_number = p.barcode_number AND status = 'success'), 0)
-                                       - COALESCE((SELECT SUM(qty) FROM tbl_bill WHERE barcode_number = p.barcode_number), 0) AS total_qty
+                                       GREATEST(0,
+                                          COALESCE((SELECT SUM(GREATEST(0, CAST(tp2.qty AS SIGNED) - tp2.transferred_qty)) FROM tbl_purchase tp2 WHERE $subPurWhere), 0)
+                                          - COALESCE((SELECT SUM(tb2.qty) FROM tbl_bill tb2 WHERE $subBillWhere), 0)
+                                       ) AS total_qty
                                     FROM tbl_purchase p
-                                    WHERE p.status = 'success' AND p.barcode_number IS NOT NULL AND p.barcode_number != ''
+                                    WHERE $mainPurWhere
                                     GROUP BY p.barcode_number
                                     ORDER BY MAX(p.id) DESC
-                                 ");
+                                 ";
+                                 $cardsQuery = empty($cardFields) ? $db->select($cardsSql) : $db->select($cardsSql, $cardParams, $cardFields);
                                  $totalCardCount = 0;
                                  if ($cardsQuery && $cardsQuery->num_rows() > 0) {
                                     while ($card = $cardsQuery->fetch_assoc()) {
