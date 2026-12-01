@@ -1,5 +1,9 @@
 <?php
 include_once('include/config.php');
+if (!empty($_SESSION['login_user']) && !empty($_SESSION['IS_LOGIN']) && $_SESSION['IS_LOGIN'] === 'yes') {
+    header('location: fh_dashboard.php');
+    exit();
+}
 if(isset($_POST['Login']))
 {
     $myusername = mysqli_real_escape_string($conn, $_POST['username']);
@@ -26,18 +30,66 @@ if(isset($_POST['Login']))
         $_SESSION['login_user'] = $user_row['user_name'];
         $_SESSION['user_code']  = $user_row['user_code'];
         $_SESSION['user_type']  = $user_row['user_type'];
+        $_SESSION['ROLE']       = $user_row['user_type'];
         $_SESSION['store_code'] = $user_row['store_code'] ?? '';
+        $_SESSION['warehouse_code'] = $user_row['warehouse_code'] ?? '';
 
         $resolved_store_name = '';
+        $resolved_store_id = 0;
         if (!empty($_SESSION['store_code'])) {
-            $st_res = mysqli_query($conn, "SELECT store_name FROM tbl_store_master WHERE store_code = '" . mysqli_real_escape_string($conn, $_SESSION['store_code']) . "' LIMIT 1");
+            $st_res = mysqli_query($conn, "SELECT id, store_name, warehouse_code FROM tbl_store_master WHERE store_code = '" . mysqli_real_escape_string($conn, $_SESSION['store_code']) . "' LIMIT 1");
             if ($st_res && $st_row = mysqli_fetch_assoc($st_res)) {
                 $resolved_store_name = $st_row['store_name'];
+                $resolved_store_id   = (int)$st_row['id'];
+                if (empty($_SESSION['warehouse_code']) && !empty($st_row['warehouse_code'])) {
+                    $_SESSION['warehouse_code'] = $st_row['warehouse_code'];
+                }
             }
         }
         $_SESSION['store_name'] = $resolved_store_name;
+        $_SESSION['store_id']   = $resolved_store_id;
+
+        $resolved_wh_name = '';
+        if (!empty($_SESSION['warehouse_code'])) {
+            $wh_res = mysqli_query($conn, "SELECT warehouse_name FROM tbl_warehouse_master WHERE warehouse_code = '" . mysqli_real_escape_string($conn, $_SESSION['warehouse_code']) . "' LIMIT 1");
+            if ($wh_res && $wh_row = mysqli_fetch_assoc($wh_res)) {
+                $resolved_wh_name = $wh_row['warehouse_name'];
+            }
+        }
+        $_SESSION['warehouse_name'] = $resolved_wh_name;
+
+        $rawRole = trim((string)($user_row['user_type'] ?? 'Store'));
+        $userTypeLower = strtolower($rawRole);
+        $isAdmin = in_array($userTypeLower, ['admin', 'super admin'], true);
+        $isWhManager = in_array($userTypeLower, ['warehouse', 'warehouse manager', 'warehouse user'], true) || (!empty($_SESSION['warehouse_code']) && empty($_SESSION['store_code']) && !$isAdmin);
+
+        if ($isAdmin) {
+            $_SESSION['user_type'] = 'Admin';
+            $_SESSION['ROLE']      = 'Admin';
+            $_SESSION['active_warehouse']  = '';
+            $_SESSION['active_store']      = 'ALL';
+            $_SESSION['active_store_code'] = 'ALL';
+            $_SESSION['active_store_id']   = 0;
+        } elseif ($isWhManager) {
+            $_SESSION['user_type'] = 'Warehouse';
+            $_SESSION['ROLE']      = 'Warehouse';
+            $_SESSION['active_warehouse']  = $_SESSION['warehouse_code'];
+            $_SESSION['active_store']      = 'WH:' . $_SESSION['warehouse_code'];
+            $_SESSION['active_store_code'] = 'WH:' . $_SESSION['warehouse_code'];
+            $_SESSION['active_store_id']   = 0;
+        } else {
+            $_SESSION['user_type'] = 'Store';
+            $_SESSION['ROLE']      = 'Store';
+            $_SESSION['active_warehouse']  = $_SESSION['warehouse_code'];
+            $_SESSION['active_store']      = $resolved_store_name;
+            $_SESSION['active_store_code'] = $_SESSION['store_code'];
+            $_SESSION['active_store_id']   = $resolved_store_id;
+        }
+
         $_SESSION['IS_LOGIN']   = 'yes';
-        header('location: fh_dashboard.php');
+        $redirectTo = !empty($_SESSION['redirect_after_login']) ? $_SESSION['redirect_after_login'] : 'fh_dashboard.php';
+        unset($_SESSION['redirect_after_login']);
+        header('location: ' . $redirectTo);
         exit();
     } else {
         $error = 'Please enter correct login details';

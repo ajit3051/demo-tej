@@ -21,6 +21,12 @@ $fields = array();
 
 $query = "SELECT id, purchage_date, barcode_number, invoice_number, account_name, gst_type, item_name, category, item_type, rate, SUM(qty) as qty, SUM(CAST(gst_amount AS DECIMAL(10,2))) as gst_amount, SUM(CAST(amount AS DECIMAL(10,2))) as amount, status FROM tbl_purchase WHERE id > 0";
 
+$ctx = get_current_store_context();
+$storeFilter = build_store_filter_sql('tbl_purchase', '', $params, $fields, $ctx);
+if (!empty($storeFilter)) {
+   $query .= " AND " . $storeFilter;
+}
+
 if ($formId == 'latestsearchForm') {
    $query .= " AND DATE(created_date) = ?";
    $params .= 's';

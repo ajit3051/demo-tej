@@ -73,6 +73,8 @@ FROM
         item_type, 
         rate, 
         status, 
+        MAX(s_code) as s_code,
+        MAX(store_name) as store_name,
         SUM(qty) AS total_qty, 
         CAST(gst_amount AS DECIMAL(10,2)) AS total_gst_amount, 
         SUM(CAST(amount AS DECIMAL(10,2))) AS total_amount 
@@ -80,6 +82,12 @@ FROM
      GROUP BY barcode_number) AS TP 
 LEFT JOIN tbl_bill AS TB ON TB.barcode_number = TP.barcode_number 
 WHERE TP.id > 0";
+
+$ctx = get_current_store_context();
+$storeFilter = build_store_filter_sql('tbl_purchase', 'TP', $params, $fields, $ctx);
+if (!empty($storeFilter)) {
+   $query .= " AND " . $storeFilter;
+}
 
 if ($formId == 'latestsearchForm') {
    $query .= " AND DATE(TP.created_date) = ?";

@@ -33,6 +33,14 @@ function get_erp_modules_catalog(): array
                         'fh_store_permission.php'        => 'Store Menu Permissions',
                     ]
                 ],
+                'warehouse_master' => [
+                    'label' => 'Warehouse Master',
+                    'icon'  => 'fa fa-cubes',
+                    'pages' => [
+                        'fh_warehousemastercreation.php'      => 'Warehouse Master Creation',
+                        'fh_warehousemastercreation_list.php' => 'Warehouse Master List',
+                    ]
+                ],
                 'store_master' => [
                     'label' => 'Store Master',
                     'icon'  => 'fa fa-building',
@@ -353,6 +361,131 @@ function get_erp_modules_catalog(): array
 }
 
 /**
+ * Processes switch_store and switch_warehouse query parameters cleanly.
+ * Can be called early in config.php before any page output.
+ */
+function handle_store_warehouse_switch(?mysqli $conn = null): void
+{
+    if (session_status() === PHP_SESSION_NONE) {
+        session_start();
+    }
+
+    if (!isset($_GET['switch_warehouse']) && !isset($_GET['switch_store'])) {
+        return;
+    }
+
+    if (!isset($conn) || !($conn instanceof mysqli)) {
+        global $conn;
+        if (!isset($conn) || !($conn instanceof mysqli)) {
+            require_once(__DIR__ . '/config.php');
+            $conn = connect();
+        }
+    }
+
+    // Sync session user attributes if user is logged in
+    if (!empty($_SESSION['login_user'])) {
+        $user_check = mysqli_real_escape_string($conn, $_SESSION['login_user']);
+        $ses_sql = mysqli_query($conn, "SELECT u.*, s.id as store_id, s.store_name, s.warehouse_code as store_wh_code, w.warehouse_name 
+            FROM tbl_user_master u 
+            LEFT JOIN tbl_store_master s ON u.store_code = s.store_code 
+            LEFT JOIN tbl_warehouse_master w ON COALESCE(NULLIF(u.warehouse_code, ''), s.warehouse_code) = w.warehouse_code 
+            WHERE u.user_name = '$user_check' OR u.user_code = '$user_check' LIMIT 1");
+        if ($ses_sql && $row = mysqli_fetch_assoc($ses_sql)) {
+            if (empty($_SESSION['user_type']) || empty($_SESSION['ROLE'])) {
+                $_SESSION['ROLE'] = $row['user_type'] ?? '';
+                $_SESSION['user_type'] = $row['user_type'] ?? '';
+            }
+            if (empty($_SESSION['warehouse_code'])) {
+                $_SESSION['warehouse_code'] = !empty($row['warehouse_code']) ? $row['warehouse_code'] : ($row['store_wh_code'] ?? '');
+            }
+            if (empty($_SESSION['store_code']) && !empty($row['store_code'])) {
+                $_SESSION['store_code'] = $row['store_code'];
+            }
+            if (empty($_SESSION['store_name']) && !empty($row['store_name'])) {
+                $_SESSION['store_name'] = $row['store_name'];
+            }
+            if (empty($_SESSION['store_id']) && !empty($row['store_id'])) {
+                $_SESSION['store_id'] = (int)$row['store_id'];
+            }
+        }
+    }
+
+    $userType = strtolower(trim((string)($_SESSION['user_type'] ?? $_SESSION['ROLE'] ?? '')));
+    $isAdmin = in_array($userType, ['super admin', 'admin'], true);
+    $userWhCode = trim((string)($_SESSION['warehouse_code'] ?? ''));
+    $userStoreCode = trim((string)($_SESSION['store_code'] ?? ''));
+    $isWhManager = in_array($userType, ['warehouse', 'warehouse manager', 'warehouse user'], true) || (!empty($userWhCode) && empty($userStoreCode));
+
+    $switched = false;
+
+    if (isset($_GET['switch_warehouse']) && ($isAdmin || $isWhManager)) {
+        $reqWh = trim((string)$_GET['switch_warehouse']);
+        if ($isWhManager && !$isAdmin && !empty($userWhCode) && $reqWh !== $userWhCode) {
+            $reqWh = $userWhCode;
+        }
+        $stmt = mysqli_prepare($conn, "SELECT warehouse_code, warehouse_name FROM tbl_warehouse_master WHERE warehouse_code = ? OR warehouse_name = ? LIMIT 1");
+        if ($stmt) {
+            mysqli_stmt_bind_param($stmt, 'ss', $reqWh, $reqWh);
+            mysqli_stmt_execute($stmt);
+            $res = mysqli_stmt_get_result($stmt);
+            if ($row = mysqli_fetch_assoc($res)) {
+                $_SESSION['active_warehouse']  = $row['warehouse_code'];
+                $_SESSION['active_store']      = 'WH:' . $row['warehouse_code'];
+                $_SESSION['active_store_code'] = 'WH:' . $row['warehouse_code'];
+                $_SESSION['active_store_id']   = 0;
+                $switched = true;
+            }
+        }
+    }
+
+    if (isset($_GET['switch_store']) && ($isAdmin || $isWhManager)) {
+        $reqStore = trim((string)$_GET['switch_store']);
+        if ($reqStore === 'ALL' && $isAdmin) {
+            $_SESSION['active_warehouse']  = '';
+            $_SESSION['active_store']      = 'ALL';
+            $_SESSION['active_store_code'] = 'ALL';
+            $_SESSION['active_store_id']   = 0;
+            $switched = true;
+        } else {
+            $stmt = mysqli_prepare($conn, "SELECT id, store_code, store_name, warehouse_code FROM tbl_store_master WHERE store_code = ? OR store_name = ? LIMIT 1");
+            if ($stmt) {
+                mysqli_stmt_bind_param($stmt, 'ss', $reqStore, $reqStore);
+                mysqli_stmt_execute($stmt);
+                $res = mysqli_stmt_get_result($stmt);
+                if ($row = mysqli_fetch_assoc($res)) {
+                    // Warehouse manager can only switch to stores in their warehouse
+                    if (!$isAdmin && $isWhManager && !empty($userWhCode) && ($row['warehouse_code'] ?? '') !== $userWhCode) {
+                        // Skip switch if outside their warehouse
+                    } else {
+                        $_SESSION['active_store']      = $row['store_name'];
+                        $_SESSION['active_store_code'] = $row['store_code'];
+                        $_SESSION['active_store_id']   = (int)$row['id'];
+                        $_SESSION['active_warehouse']  = $row['warehouse_code'] ?? '';
+                        $switched = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if ($switched) {
+        unset($_GET['switch_store'], $_GET['switch_warehouse']);
+        $currentUri = preg_replace('/(\?|&)switch_store=[^&]*/', '', $_SERVER['REQUEST_URI'] ?? '');
+        $currentUri = preg_replace('/(\?|&)switch_warehouse=[^&]*/', '', $currentUri);
+        $currentUri = rtrim($currentUri, '?&');
+        if (empty($currentUri)) $currentUri = 'fh_dashboard.php';
+
+        if (!headers_sent()) {
+            header("Location: $currentUri");
+            exit();
+        } else {
+            echo "<script>window.location.replace(" . json_encode($currentUri) . ");</script>";
+            exit();
+        }
+    }
+}
+
+/**
  * Initializes and gets the active store context.
  */
 function get_active_store(): array
@@ -363,73 +496,63 @@ function get_active_store(): array
         $conn = connect();
     }
 
-    // Handle explicit store switch (via GET/POST by Admin/Super Admin)
-    $userType = strtolower(trim((string)($_SESSION['user_type'] ?? '')));
-    $isAdmin = in_array($userType, ['super admin', 'admin'], true);
+    // Process any pending switch
+    handle_store_warehouse_switch($conn);
 
-    if (isset($_GET['switch_store']) && $isAdmin) {
-        $reqStore = trim((string)$_GET['switch_store']);
-        if ($reqStore === 'ALL') {
-            $_SESSION['active_store'] = 'ALL';
-            $_SESSION['active_store_code'] = 'ALL';
-            $_SESSION['active_store_id'] = 0;
-        } else {
-            $stmt = mysqli_prepare($conn, "SELECT id, store_code, store_name FROM tbl_store_master WHERE store_code = ? OR store_name = ? LIMIT 1");
-            if ($stmt) {
-                mysqli_stmt_bind_param($stmt, 'ss', $reqStore, $reqStore);
-                mysqli_stmt_execute($stmt);
-                $res = mysqli_stmt_get_result($stmt);
-                if ($row = mysqli_fetch_assoc($res)) {
-                    $_SESSION['active_store'] = $row['store_name'];
-                    $_SESSION['active_store_code'] = $row['store_code'];
-                    $_SESSION['active_store_id'] = (int)$row['id'];
-                }
-            }
-        }
-        // Redirect cleanly to remove ?switch_store
-        $currentUri = preg_replace('/(\?|&)switch_store=[^&]*/', '', $_SERVER['REQUEST_URI'] ?? '');
-        if (empty($currentUri)) $currentUri = 'fh_dashboard.php';
-        header("Location: $currentUri");
-        exit();
-    }
+    $userType = strtolower(trim((string)($_SESSION['user_type'] ?? $_SESSION['ROLE'] ?? '')));
+    $isAdmin = in_array($userType, ['super admin', 'admin'], true);
+    $userWhCode = trim((string)($_SESSION['warehouse_code'] ?? ''));
+    $userStoreCode = trim((string)($_SESSION['store_code'] ?? ''));
+    $isWhManager = in_array($userType, ['warehouse', 'warehouse manager', 'warehouse user'], true) || (!empty($userWhCode) && empty($userStoreCode));
 
     // Default if not set in session
     if (empty($_SESSION['active_store'])) {
-        $userStoreCode = trim((string)($_SESSION['store_code'] ?? ''));
-        $userStoreName = trim((string)($_SESSION['store_name'] ?? ''));
-
-        if (!empty($userStoreCode) && $userStoreCode !== 'null') {
-            $stmt = mysqli_prepare($conn, "SELECT id, store_code, store_name FROM tbl_store_master WHERE store_code = ? LIMIT 1");
-            if ($stmt) {
-                mysqli_stmt_bind_param($stmt, 's', $userStoreCode);
-                mysqli_stmt_execute($stmt);
-                $res = mysqli_stmt_get_result($stmt);
-                if ($row = mysqli_fetch_assoc($res)) {
-                    $_SESSION['active_store'] = $row['store_name'];
-                    $_SESSION['active_store_code'] = $row['store_code'];
-                    $_SESSION['active_store_id'] = (int)$row['id'];
-                }
-            }
-        } elseif (!empty($userStoreName) && $userStoreName !== 'null') {
-            $stmt = mysqli_prepare($conn, "SELECT id, store_code, store_name FROM tbl_store_master WHERE store_name = ? LIMIT 1");
-            if ($stmt) {
-                mysqli_stmt_bind_param($stmt, 's', $userStoreName);
-                mysqli_stmt_execute($stmt);
-                $res = mysqli_stmt_get_result($stmt);
-                if ($row = mysqli_fetch_assoc($res)) {
-                    $_SESSION['active_store'] = $row['store_name'];
-                    $_SESSION['active_store_code'] = $row['store_code'];
-                    $_SESSION['active_store_id'] = (int)$row['id'];
-                }
-            }
-        } elseif ($isAdmin) {
-            $_SESSION['active_store'] = 'ALL';
+        if ($isAdmin) {
+            $_SESSION['active_warehouse']  = '';
+            $_SESSION['active_store']      = 'ALL';
             $_SESSION['active_store_code'] = 'ALL';
-            $_SESSION['active_store_id'] = 0;
+            $_SESSION['active_store_id']   = 0;
+        } elseif ($isWhManager) {
+            $_SESSION['active_warehouse']  = $userWhCode;
+            $_SESSION['active_store']      = 'WH:' . $userWhCode;
+            $_SESSION['active_store_code'] = 'WH:' . $userWhCode;
+            $_SESSION['active_store_id']   = 0;
         } else {
-            $_SESSION['active_store'] = '';
-            $_SESSION['active_store_code'] = '';
-            $_SESSION['active_store_id'] = 0;
+            $userStoreCode = trim((string)($_SESSION['store_code'] ?? ''));
+            $userStoreName = trim((string)($_SESSION['store_name'] ?? ''));
+
+            if (!empty($userStoreCode) && $userStoreCode !== 'null') {
+                $stmt = mysqli_prepare($conn, "SELECT id, store_code, store_name, warehouse_code FROM tbl_store_master WHERE store_code = ? LIMIT 1");
+                if ($stmt) {
+                    mysqli_stmt_bind_param($stmt, 's', $userStoreCode);
+                    mysqli_stmt_execute($stmt);
+                    $res = mysqli_stmt_get_result($stmt);
+                    if ($row = mysqli_fetch_assoc($res)) {
+                        $_SESSION['active_store']      = $row['store_name'];
+                        $_SESSION['active_store_code'] = $row['store_code'];
+                        $_SESSION['active_store_id']   = (int)$row['id'];
+                        $_SESSION['active_warehouse']  = $row['warehouse_code'] ?? '';
+                    }
+                }
+            } elseif (!empty($userStoreName) && $userStoreName !== 'null') {
+                $stmt = mysqli_prepare($conn, "SELECT id, store_code, store_name, warehouse_code FROM tbl_store_master WHERE store_name = ? LIMIT 1");
+                if ($stmt) {
+                    mysqli_stmt_bind_param($stmt, 's', $userStoreName);
+                    mysqli_stmt_execute($stmt);
+                    $res = mysqli_stmt_get_result($stmt);
+                    if ($row = mysqli_fetch_assoc($res)) {
+                        $_SESSION['active_store']      = $row['store_name'];
+                        $_SESSION['active_store_code'] = $row['store_code'];
+                        $_SESSION['active_store_id']   = (int)$row['id'];
+                        $_SESSION['active_warehouse']  = $row['warehouse_code'] ?? '';
+                    }
+                }
+            } else {
+                $_SESSION['active_store']      = '';
+                $_SESSION['active_store_code'] = '';
+                $_SESSION['active_store_id']   = 0;
+                $_SESSION['active_warehouse']  = '';
+            }
         }
     }
 
@@ -438,8 +561,11 @@ function get_active_store(): array
         if (($_SESSION['active_store'] ?? '') === 'ALL') {
             $_SESSION['active_store_id'] = 0;
             $_SESSION['active_store_code'] = 'ALL';
+        } elseif (strpos(($_SESSION['active_store'] ?? ''), 'WH:') === 0) {
+            $_SESSION['active_store_id'] = 0;
+            $_SESSION['active_store_code'] = $_SESSION['active_store'];
         } elseif (!empty($_SESSION['active_store'])) {
-            $stmt = mysqli_prepare($conn, "SELECT id, store_code FROM tbl_store_master WHERE store_name = ? OR store_code = ? LIMIT 1");
+            $stmt = mysqli_prepare($conn, "SELECT id, store_code, warehouse_code FROM tbl_store_master WHERE store_name = ? OR store_code = ? LIMIT 1");
             if ($stmt) {
                 mysqli_stmt_bind_param($stmt, 'ss', $_SESSION['active_store'], $_SESSION['active_store']);
                 mysqli_stmt_execute($stmt);
@@ -447,16 +573,39 @@ function get_active_store(): array
                 if ($row = mysqli_fetch_assoc($res)) {
                     $_SESSION['active_store_id'] = (int)$row['id'];
                     $_SESSION['active_store_code'] = $row['store_code'];
+                    if (empty($_SESSION['active_warehouse'])) {
+                        $_SESSION['active_warehouse'] = $row['warehouse_code'] ?? '';
+                    }
                 }
             }
         }
     }
 
+    $activeWh = $_SESSION['active_warehouse'] ?? '';
+    $activeWhName = '';
+    if (!empty($activeWh)) {
+        $stmt = mysqli_prepare($conn, "SELECT warehouse_name FROM tbl_warehouse_master WHERE warehouse_code = ? LIMIT 1");
+        if ($stmt) {
+            mysqli_stmt_bind_param($stmt, 's', $activeWh);
+            mysqli_stmt_execute($stmt);
+            $res = mysqli_stmt_get_result($stmt);
+            if ($row = mysqli_fetch_assoc($res)) {
+                $activeWhName = $row['warehouse_name'];
+            }
+        }
+    }
+
+    $isWarehouseScope = (strpos(($_SESSION['active_store'] ?? ''), 'WH:') === 0) || (!empty($activeWh) && empty($_SESSION['active_store']));
+
     return [
-        'store_code' => $_SESSION['active_store_code'] ?? '',
-        'store_name' => $_SESSION['active_store'] ?? '',
-        'store_id'   => (int)($_SESSION['active_store_id'] ?? 0),
-        'is_admin'   => $isAdmin
+        'store_code'     => $_SESSION['active_store_code'] ?? '',
+        'store_name'     => $_SESSION['active_store'] ?? '',
+        'store_id'       => (int)($_SESSION['active_store_id'] ?? 0),
+        'warehouse_code' => $activeWh,
+        'warehouse_name' => $activeWhName,
+        'is_admin'       => $isAdmin,
+        'is_warehouse'   => $isWarehouseScope,
+        'is_global'      => ($isAdmin && ($_SESSION['active_store'] ?? '') === 'ALL')
     ];
 }
 
@@ -536,16 +685,34 @@ function has_store_page_access(string $pageUrl, ?int $storeId = null): bool
         return true;
     }
 
-    // If storeId is 0 or empty and user is Admin, allow
+    $isWhScope = !empty($active['is_warehouse']);
+    $isWhManager = in_array($userType, ['warehouse', 'warehouse manager', 'warehouse user', 'power user'], true) || (!empty($_SESSION['warehouse_code']) && empty($_SESSION['store_code']));
+
+    // If storeId is 0 or empty: allow if user is Admin or in Warehouse scope
     if ($currentStoreId <= 0) {
-        return $isAdmin;
+        if ($isAdmin || $isWhManager || $isWhScope) {
+            return true;
+        }
+        return false;
     }
 
     $perms = get_store_permissions($currentStoreId);
 
-    // If store has NO configured permissions yet, default to allow for Admin
+    $adminOnlyMasters = [
+        'fh_usermastercreation.php',
+        'fh_usermastercreation_list.php',
+        'fh_store_permission.php',
+        'fh_warehousemastercreation.php',
+        'fh_warehousemastercreation_list.php',
+        'fh_storemastercreation.php',
+        'fh_storemastercreation_list.php'
+    ];
+
+    // If store has NO configured permissions yet, default to allow operational pages
     if (empty($perms)) {
-        return $isAdmin ? true : false;
+        if ($isAdmin) return true;
+        // Non-admin store users can access standard operational pages, but not system masters
+        return !in_array($cleanPage, $adminOnlyMasters, true);
     }
 
     // If explicitly configured for this page

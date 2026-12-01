@@ -8,7 +8,7 @@
    if (isset($_GET['update_id']) || isset($_POST['update_id'])) {
        $update_id = isset($_POST['update_id']) ? intval($_POST['update_id']) : intval($_GET['update_id'] ?? 0);
        if ($update_id > 0) {
-           $fetch_user = mysqli_query($conn, "SELECT u.*, s.store_name FROM tbl_user_master u LEFT JOIN tbl_store_master s ON u.store_code = s.store_code WHERE u.id = '$update_id'");
+           $fetch_user = mysqli_query($conn, "SELECT u.*, s.store_name, w.warehouse_name FROM tbl_user_master u LEFT JOIN tbl_store_master s ON u.store_code = s.store_code LEFT JOIN tbl_warehouse_master w ON u.warehouse_code = w.warehouse_code WHERE u.id = '$update_id'");
            if ($fetch_user && mysqli_num_rows($fetch_user) > 0) {
                $edit_user = mysqli_fetch_assoc($fetch_user);
                $update_mode = true;
@@ -18,17 +18,38 @@
 
    if (isset($_POST['submit']) || isset($_POST['update'])) {
        $update_id        = isset($_POST['update_id']) ? intval($_POST['update_id']) : $update_id;
-       $user_code        = mysqli_real_escape_string($conn, $_POST['user_code'] ?? '');
-       $user_name        = mysqli_real_escape_string($conn, $_POST['user_name'] ?? '');
-       $mobile_no        = mysqli_real_escape_string($conn, $_POST['mobile_no'] ?? '');
+       $user_code        = mysqli_real_escape_string($conn, trim((string)($_POST['user_code'] ?? '')));
+       $user_name        = mysqli_real_escape_string($conn, trim((string)($_POST['user_name'] ?? '')));
+       $mobile_no        = mysqli_real_escape_string($conn, trim((string)($_POST['mobile_no'] ?? '')));
+       $warehouse_code   = mysqli_real_escape_string($conn, trim((string)($_POST['warehouse_code'] ?? '')));
        $store_code       = mysqli_real_escape_string($conn, trim((string)($_POST['store_code'] ?? '')));
-       $location         = mysqli_real_escape_string($conn, $_POST['location'] ?? '');
-       $user_type        = mysqli_real_escape_string($conn, $_POST['user_type'] ?? '');
+       $location         = mysqli_real_escape_string($conn, trim((string)($_POST['location'] ?? '')));
        $password         = trim((string)($_POST['password'] ?? ''));
        $confirm_password = trim((string)($_POST['confirm_password'] ?? ''));
        $current_datetime = date('Y-m-d H:i:s');
-       $gender           = mysqli_real_escape_string($conn, $_POST['gender'] ?? '1');
-       $status           = mysqli_real_escape_string($conn, $_POST['status'] ?? 'true');
+       $gender           = mysqli_real_escape_string($conn, trim((string)($_POST['gender'] ?? '1')));
+       $status           = mysqli_real_escape_string($conn, trim((string)($_POST['status'] ?? 'true')));
+
+       $user_type_raw    = trim((string)($_POST['user_type'] ?? 'Store'));
+       $rawTypeLower     = strtolower($user_type_raw);
+       if ($rawTypeLower === 'admin' || $rawTypeLower === 'super admin') {
+           $user_type      = 'Admin';
+           $warehouse_code = '';
+           $store_code     = '';
+       } elseif (in_array($rawTypeLower, ['warehouse', 'warehouse manager', 'warehouse user'], true)) {
+           $user_type      = 'Warehouse';
+           $store_code     = ''; // Warehouse manages all stores under that warehouse
+       } else {
+           $user_type      = 'Store';
+       }
+
+       // For Store role, auto-link warehouse from store record
+       if ($user_type === 'Store' && empty($warehouse_code) && !empty($store_code)) {
+           $st_wh_q = mysqli_query($conn, "SELECT warehouse_code FROM tbl_store_master WHERE store_code = '$store_code' LIMIT 1");
+           if ($st_wh_q && $st_wh_r = mysqli_fetch_assoc($st_wh_q)) {
+               $warehouse_code = mysqli_real_escape_string($conn, $st_wh_r['warehouse_code'] ?? '');
+           }
+       }
 
        $is_updating = ($update_mode || $update_id > 0);
 
@@ -64,95 +85,108 @@
                }
            }
 
-           @$new_picture = uploadFile($_FILES['picture'], $path);
+           @$new_picture = uploadFile($_FILES['picture'] ?? [], $path);
 
-           if ($is_updating) {
-               // UPDATE MODE
-               $picture = !empty($new_picture) ? $new_picture : ($edit_user['picture'] ?? '');
+           try {
+               if ($is_updating) {
+                   // UPDATE MODE
+                   $picture = !empty($new_picture) ? $new_picture : ($edit_user['picture'] ?? '');
 
-               $password_set_sql = "";
-               if (!empty($password)) {
-                   $hashed_password = password_hash($password, PASSWORD_DEFAULT);
-                   $password_set_sql = "password='$hashed_password', ";
-               }
+                   $password_set_sql = "";
+                   if (!empty($password)) {
+                       $hashed_password = password_hash($password, PASSWORD_DEFAULT);
+                       $password_set_sql = "password='$hashed_password', ";
+                   }
 
-               $dup = mysqli_query($conn, "SELECT id FROM tbl_user_master WHERE user_name='$user_name' AND id != '$update_id'");
-               if (mysqli_num_rows($dup) > 0) {
-                   $msg = '<div class="alert alert-danger alert-dismissible fade1 show">
-                       <button type="button" class="close" data-dismiss="alert">&times;</button>
-                       <strong>User Name Already exist!</strong>
-                       </div>';
-               } else {
-                   $query = "UPDATE tbl_user_master SET 
-                       user_code='$user_code',
-                       user_name='$user_name',
-                       mobile_no='$mobile_no',
-                       store_code='$store_code',
-                       location='$location',
-                       user_type='$user_type',
-                       {$password_set_sql}
-                       updated_date='$current_datetime',
-                       picture='$picture',
-                       gender='$gender',
-                       status='$status' 
-                       WHERE id='$update_id'";
-
-                   $run = mysqli_query($conn, $query);
-                   if ($run) {
-                       echo "
-                       <script>
-                       document.addEventListener('DOMContentLoaded', function() {
-                           showPopup(
-                               'Success!',
-                               'User Master Updated Successfully 🎉'
-                           );
-                           setTimeout(function(){
-                               window.location.href = 'fh_usermastercreation.php?update_id=" . $update_id . "';
-                           }, 1500);
-                       });
-                       </script>
-                       ";
-                   } else {
+                   $dup = mysqli_query($conn, "SELECT id FROM tbl_user_master WHERE user_name='$user_name' AND id != '$update_id'");
+                   if (mysqli_num_rows($dup) > 0) {
                        $msg = '<div class="alert alert-danger alert-dismissible fade1 show">
                            <button type="button" class="close" data-dismiss="alert">&times;</button>
-                           <strong>Update Failed!</strong>
+                           <strong>User Name Already exist!</strong>
                            </div>';
-                   }
-               }
-           } else {
-               // CREATE MODE
-               $picture = $new_picture;
-               $hashed_password = password_hash($password, PASSWORD_DEFAULT);
+                   } else {
+                       $query = "UPDATE tbl_user_master SET 
+                           user_code='$user_code',
+                           user_name='$user_name',
+                           mobile_no='$mobile_no',
+                           warehouse_code='$warehouse_code',
+                           store_code='$store_code',
+                           location='$location',
+                           user_type='$user_type',
+                           {$password_set_sql}
+                           updated_date='$current_datetime',
+                           picture='$picture',
+                           gender='$gender',
+                           status='$status' 
+                           WHERE id='$update_id'";
 
-               $dup = mysqli_query($conn, "SELECT id FROM tbl_user_master WHERE user_name='$user_name'");
-               if (mysqli_num_rows($dup) > 0) {
-                   $msg = '<div class="alert alert-danger alert-dismissible fade1 show">
-                       <button type="button" class="close" data-dismiss="alert">&times;</button>
-                       <strong>User Name Already exist!</strong>
-                       </div>';
+                       $run = mysqli_query($conn, $query);
+                       if ($run) {
+                           echo "
+                           <script>
+                           document.addEventListener('DOMContentLoaded', function() {
+                               showPopup(
+                                   'Success!',
+                                   'User Master Updated Successfully 🎉'
+                               );
+                               setTimeout(function(){
+                                   window.location.href = 'fh_usermastercreation.php?update_id=" . $update_id . "';
+                               }, 1500);
+                           });
+                           </script>
+                           ";
+                       } else {
+                           $msg = '<div class="alert alert-danger alert-dismissible fade1 show">
+                               <button type="button" class="close" data-dismiss="alert">&times;</button>
+                               <strong>Update Failed!</strong>
+                               </div>';
+                       }
+                   }
                } else {
-                    $query = "INSERT INTO tbl_user_master
-                    (user_code,user_name,mobile_no,store_code,location,user_type,password,
-                     created_date,updated_date,picture,gender,status)
-                    VALUES
-                    ('$user_code','$user_name','$mobile_no','$store_code','$location','$user_type',
-                     '$hashed_password','$current_datetime','$current_datetime',
-                     '$picture','$gender','$status')";
+                   // CREATE MODE
+                   $picture = !empty($new_picture) ? $new_picture : '';
+                   $hashed_password = password_hash($password, PASSWORD_DEFAULT);
 
-                   $run = mysqli_query($conn, $query);
-                   if ($run) {
-                       echo "
-                       <script>
-                       document.addEventListener('DOMContentLoaded', function() {
-                           showPopup(
-                               'Success!',
-                               'User Name Saved Successfully 🎉'
-                           );
-                       });
-                       </script>
-                       ";
+                   $dup = mysqli_query($conn, "SELECT id FROM tbl_user_master WHERE user_name='$user_name'");
+                   if (mysqli_num_rows($dup) > 0) {
+                       $msg = '<div class="alert alert-danger alert-dismissible fade1 show">
+                           <button type="button" class="close" data-dismiss="alert">&times;</button>
+                           <strong>User Name Already exist!</strong>
+                           </div>';
+                   } else {
+                        $query = "INSERT INTO tbl_user_master
+                        (user_code,user_name,mobile_no,warehouse_code,store_code,location,user_type,password,
+                         created_date,updated_date,picture,gender,status)
+                        VALUES
+                        ('$user_code','$user_name','$mobile_no','$warehouse_code','$store_code','$location','$user_type',
+                         '$hashed_password','$current_datetime','$current_datetime',
+                         '$picture','$gender','$status')";
+
+                       $run = mysqli_query($conn, $query);
+                       if ($run) {
+                           echo "
+                           <script>
+                           document.addEventListener('DOMContentLoaded', function() {
+                               showPopup(
+                                   'Success!',
+                                   'User Name Saved Successfully 🎉'
+                               );
+                           });
+                           </script>
+                           ";
+                       } else {
+                           $msg = '<div class="alert alert-danger alert-dismissible fade1 show">
+                               <button type="button" class="close" data-dismiss="alert">&times;</button>
+                               <strong>Save Failed!</strong>
+                               </div>';
+                       }
                    }
                }
+           } catch (Throwable $e) {
+               $msg = '<div class="alert alert-danger alert-dismissible fade1 show">
+                   <button type="button" class="close" data-dismiss="alert">&times;</button>
+                   <strong>Database Error: ' . htmlspecialchars($e->getMessage()) . '</strong>
+                   </div>';
            }
        }
    }
@@ -248,16 +282,35 @@
                                  </div>
                               </div>
                               <div class="row">
-                                 <div class="col-sm-4">
+                                 <div class="col-sm-3">
                                     <div class="form-group">
-                                       <label>Store</label><label class="text-required">*</label>
-                                       <select name="store_code" class="form-control" required>
-                                          <option value="">Select Store</option>
+                                       <label>Warehouse</label>
+                                       <select name="warehouse_code" class="form-control" id="user_warehouse_code">
+                                          <option value="">Select Warehouse (Optional)</option>
                                           <?php
-                                             $squery = mysqli_query($conn, "SELECT store_code, store_name FROM tbl_store_master ORDER BY store_name ASC");
+                                             $wquery = mysqli_query($conn, "SELECT warehouse_code, warehouse_name FROM tbl_warehouse_master WHERE status = 'true' ORDER BY warehouse_name ASC");
+                                             while ($wrow = mysqli_fetch_array($wquery)) {
+                                                $selected = ($update_mode && (($edit_user['warehouse_code'] ?? '') == $wrow['warehouse_code'])) ? 'selected' : '';
+                                                echo "<option value='{$wrow['warehouse_code']}' {$selected}>{$wrow['warehouse_name']} ({$wrow['warehouse_code']})</option>";
+                                             } 
+                                          ?>
+                                       </select>
+                                    </div>
+                                    <a href="fh_warehousemastercreation.php" target="_blank">
+                                       <span class="fs-11 pull-left"><i class="fa fa-plus"></i> Add New Warehouse</span>
+                                    </a>
+                                 </div>
+                                 <div class="col-sm-3">
+                                    <div class="form-group">
+                                       <label>Store</label>
+                                       <select name="store_code" class="form-control" id="user_store_code">
+                                          <option value="">Select Store (Optional for Warehouse Mgr)</option>
+                                          <?php
+                                             $squery = mysqli_query($conn, "SELECT store_code, store_name, warehouse_code FROM tbl_store_master ORDER BY store_name ASC");
                                              while ($srow = mysqli_fetch_array($squery)) {
                                                 $selected = ($update_mode && (($edit_user['store_code'] ?? '') == $srow['store_code'])) ? 'selected' : '';
-                                                echo "<option value='{$srow['store_code']}' {$selected}>{$srow['store_name']} ({$srow['store_code']})</option>";
+                                                $whTag = !empty($srow['warehouse_code']) ? " [WH: {$srow['warehouse_code']}]" : "";
+                                                echo "<option value='{$srow['store_code']}' data-warehouse='{$srow['warehouse_code']}' {$selected}>{$srow['store_name']} ({$srow['store_code']}){$whTag}</option>";
                                              } 
                                           ?>
                                        </select>
@@ -266,22 +319,26 @@
                                     <span class="fs-11 pull-left"><i class="fa fa-plus"></i>Add New Store Master</span>
                                     </a>
                                  </div>
-                                 <div class="col-sm-4">
+                                 <div class="col-sm-3">
                                     <div class="form-group">
                                        <label>Location</label><label class="text-required">*</label>
                                        <input type="text" class="form-control" name="location" id="location" placeholder="Enter Your Location" required value="<?php echo $update_mode ? htmlspecialchars($edit_user['location'] ?? '') : ''; ?>">
                                     </div>
                                  </div>
-                                 <div class="col-sm-4">
+                                 <div class="col-sm-3">
                                     <div class="form-group">
-                                       <label>User type</label><label class="text-required">*</label>
-                                       <select name="user_type" class="form-control" required>
-                                          <option value="null">Select User Type</option>
+                                       <label>User type (Role)</label><label class="text-required">*</label>
+                                       <select name="user_type" id="user_type_select" class="form-control" required onchange="handleUserTypeChange(this.value)">
+                                          <option value="">Select User Type</option>
                                           <?php
-                                             $user_types = ['Super Admin', 'Admin', 'Manager', 'Power User', 'User', 'api'];
-                                             foreach ($user_types as $utype) {
-                                                $selected = ($update_mode && strcasecmp($edit_user['user_type'] ?? '', $utype) === 0) ? 'selected' : '';
-                                                echo "<option value='{$utype}' {$selected}>{$utype}</option>";
+                                             $user_types = [
+                                                'Admin'     => 'Admin (Full Control)',
+                                                'Warehouse' => 'Warehouse (Manage Warehouse & Store Products)',
+                                                'Store'     => 'Store (Manage Own Products)'
+                                             ];
+                                             foreach ($user_types as $utKey => $utLabel) {
+                                                $selected = ($update_mode && strcasecmp($edit_user['user_type'] ?? '', $utKey) === 0) ? 'selected' : '';
+                                                echo "<option value='{$utKey}' {$selected}>{$utLabel}</option>";
                                              }
                                           ?>
                                        </select>
@@ -402,6 +459,7 @@
                                         <th>User Code</th>
                                         <th>User Name</th>
                                         <th>Mobile No</th>
+                                        <th>Warehouse</th>
                                         <th>Store (Code)</th>
                                         <th>Location</th>
                                         <th>User Type</th>
@@ -415,7 +473,7 @@
                                          $init_page = 1;
                                          $init_perpage = isset($_SESSION["_RECORDPERPAGE_"]) && $_SESSION["_RECORDPERPAGE_"] ? (int)$_SESSION["_RECORDPERPAGE_"] : 20;
                                          $init_offset = ($init_page - 1) * $init_perpage;
-                                         $query = mysqli_query($conn, "SELECT u.*, s.store_name FROM tbl_user_master u LEFT JOIN tbl_store_master s ON u.store_code = s.store_code ORDER BY u.id DESC LIMIT $init_offset, $init_perpage"); 
+                                         $query = mysqli_query($conn, "SELECT u.*, s.store_name, w.warehouse_name FROM tbl_user_master u LEFT JOIN tbl_store_master s ON u.store_code = s.store_code LEFT JOIN tbl_warehouse_master w ON u.warehouse_code = w.warehouse_code ORDER BY u.id DESC LIMIT $init_offset, $init_perpage"); 
                                          $countQuery = mysqli_query($conn, "SELECT COUNT(*) as total FROM tbl_user_master");
                                          $countRow = mysqli_fetch_assoc($countQuery);
                                          $totalRecords = $countRow['total'] ?? 0;
@@ -460,9 +518,16 @@
                                          <td class="td-middle"><code><?php echo htmlspecialchars($user['user_code'] ?? ''); ?></code></td>
                                          <td class="td-middle-bold"><?php echo htmlspecialchars(substr($user['user_name'] ?? '',0,50)); ?></td>
                                          <td class="td-middle"><?php echo htmlspecialchars(substr($user['mobile_no'] ?? '',0,50)); ?></td>
-                                         <td class="td-middle"><code><?php echo htmlspecialchars($user['store_code'] ?? ''); ?></code><?php if (!empty($user['store_name'])) { ?><br><small class="text-muted"><?php echo htmlspecialchars(substr($user['store_name'], 0, 50)); ?></small><?php } ?></td>
+                                         <td class="td-middle"><code><?php echo htmlspecialchars($user['warehouse_code'] ?? '-'); ?></code><?php if (!empty($user['warehouse_name'])) { ?><br><small class="text-muted"><?php echo htmlspecialchars(substr($user['warehouse_name'], 0, 50)); ?></small><?php } ?></td>
+                                         <td class="td-middle"><code><?php echo htmlspecialchars($user['store_code'] ?? '-'); ?></code><?php if (!empty($user['store_name'])) { ?><br><small class="text-muted"><?php echo htmlspecialchars(substr($user['store_name'], 0, 50)); ?></small><?php } ?></td>
                                          <td class="td-middle"><?php echo htmlspecialchars(substr($user['location'] ?? '',0,50)); ?></td>
-                                         <td class="td-middle"><span class="label label-info badge-info-sm"><?php echo htmlspecialchars(substr($user['user_type'] ?? '',0,50)); ?></span></td>
+                                         <?php 
+                                            $rClass = 'label-info';
+                                            if (($user['user_type'] ?? '') === 'Admin') $rClass = 'label-danger';
+                                            elseif (($user['user_type'] ?? '') === 'Warehouse') $rClass = 'label-warning';
+                                            elseif (($user['user_type'] ?? '') === 'Store') $rClass = 'label-success';
+                                         ?>
+                                         <td class="td-middle"><span class="label <?php echo $rClass; ?> badge-info-sm"><?php echo htmlspecialchars(substr($user['user_type'] ?? '',0,50)); ?></span></td>
                                          <td class="td-middle-muted"><?php echo !empty($user['created_date']) ? (dateformat($user['created_date'], 1) ?: '-') : '-'; ?></td>
                                          <td class="td-middle-muted"><?php echo !empty($user['updated_date']) ? (dateformat($user['updated_date'], 1) ?: '-') : '-'; ?></td>
                                          <td class="td-center-middle"><?php echo ($user['gender'] == '1') ? 'Male' : (($user['gender'] == '0') ? 'Female' : htmlspecialchars($user['gender'] ?? '')); ?></td>
@@ -616,7 +681,73 @@
           }
       }
 
+      function handleUserTypeChange(val) {
+          var whSelect = document.getElementById('user_warehouse_code');
+          var stSelect = document.getElementById('user_store_code');
+          if (!whSelect || !stSelect) return;
+
+          if (val === 'Admin') {
+              whSelect.value = '';
+              whSelect.disabled = true;
+              stSelect.value = '';
+              stSelect.disabled = true;
+          } else if (val === 'Warehouse') {
+              whSelect.disabled = false;
+              stSelect.value = '';
+              stSelect.disabled = true;
+          } else if (val === 'Store') {
+              whSelect.disabled = false;
+              stSelect.disabled = false;
+          } else {
+              whSelect.disabled = false;
+              stSelect.disabled = false;
+          }
+      }
+
+      document.addEventListener('DOMContentLoaded', function() {
+          var utSelect = document.getElementById('user_type_select');
+          if (utSelect && utSelect.value) {
+              handleUserTypeChange(utSelect.value);
+          }
+          var stSelect = document.getElementById('user_store_code');
+          if (stSelect) {
+              stSelect.addEventListener('change', function() {
+                  var opt = this.options[this.selectedIndex];
+                  var wh = opt ? opt.getAttribute('data-warehouse') : '';
+                  var whSelect = document.getElementById('user_warehouse_code');
+                  if (whSelect && wh) {
+                      whSelect.value = wh;
+                  }
+              });
+          }
+      });
+
       function validateUserMasterForm() {
+          var utSelect = document.getElementById('user_type_select');
+          var utype = utSelect ? utSelect.value : '';
+          var whSelect = document.getElementById('user_warehouse_code');
+          var wh = whSelect ? whSelect.value.trim() : '';
+          var stSelect = document.getElementById('user_store_code');
+          var st = stSelect ? stSelect.value.trim() : '';
+
+          if (!utype) {
+              alert('Please select a User type (Role).');
+              if (utSelect) utSelect.focus();
+              return false;
+          }
+
+          if (utype === 'Warehouse' && !wh) {
+              alert('Please select a Warehouse for the Warehouse role.');
+              if (whSelect) whSelect.focus();
+              return false;
+          }
+
+          if (utype === 'Store' && !st) {
+              alert('Please select a Store for the Store role.');
+              if (stSelect) stSelect.focus();
+              return false;
+          }
+
           var pass = document.getElementById('password').value.trim();
           var cpass = document.getElementById('confirm_password').value.trim();
           var isUpdate = <?php echo $update_mode ? 'true' : 'false'; ?>;
@@ -632,6 +763,9 @@
               document.getElementById('confirm_password').focus();
               return false;
           }
+
+          if (whSelect) whSelect.disabled = false;
+          if (stSelect) stSelect.disabled = false;
 
           return true;
       }

@@ -102,32 +102,133 @@ if ($raw_size === 'a4') {
 
 $auto_print = (!empty($_GET['auto_print']) && $_GET['auto_print'] == '1') ? 1 : 0;
 
-// Resolve Store Information (from tbl_storeprofile_master if available)
-$store_name_display = 'RAMALAYA';
-$store_address_display = "Lal Bahadur Shastri Int'l Airport, Varanasi, Uttar Pradesh 221006";
-$store_gstin_display = '09AANCM4929Q1ZG';
-$store_phone_display = '+91 766 904 7613';
-$store_email_display = 'info@prabhushriram.com';
-$store_web_display = 'www.prabhushriram.com';
+// Resolve Dynamic Invoice Header per specifications:
+// 1. RAMALAYA = company_name of tbl_warehouse_master
+// 2. Varanasi, Uttar Pradesh = `tbl_store_master`.`store_name`, `tbl_store_master`.`location_name`
+// 3. +91-9876543210 = `tbl_store_master`.`mobile`
+
+$store_name_display    = 'RAMALAYA';
+$store_address_display = "Varanasi, Uttar Pradesh";
+$store_phone_display   = '+91-9876543210';
+$store_gstin_display   = '09AANCM4929Q1ZG';
+$store_email_display   = 'info@prabhushriram.com';
+$store_web_display     = 'www.prabhushriram.com';
+$store_bill_type       = 'TAX INVOICE';
+$store_footer_display  = '';
 
 $store_row = null;
-if (!empty($store_name)) {
-    $st_stmt = $db->select("SELECT * FROM tbl_storeprofile_master WHERE store_name=? LIMIT 1", 's', $store_name);
-    if ($st_stmt) { $store_row = $st_stmt->fetch_assoc(); $st_stmt->close(); }
+$wh_row    = null;
+
+// Determine effective s_code and store_name for this bill
+$lookup_code = trim((string)($s_code ?? ''));
+$lookup_name = trim((string)($store_name ?? ''));
+
+if (empty($lookup_code) && empty($lookup_name)) {
+    // If bill record has no store fields, check session or context
+    $lookup_code = trim((string)($_SESSION['active_store_code'] ?? ($_SESSION['store_code'] ?? '')));
+    $lookup_name = trim((string)($_SESSION['active_store'] ?? ($_SESSION['store_name'] ?? '')));
+    if ($lookup_code === 'ALL') $lookup_code = '';
+    if ($lookup_name === 'ALL') $lookup_name = '';
 }
-if (!$store_row && !empty($s_code)) {
-    $st_stmt = $db->select("SELECT * FROM tbl_storeprofile_master WHERE store_code=? OR code=? LIMIT 1", 'ss', $s_code, $s_code);
-    if ($st_stmt) { $store_row = $st_stmt->fetch_assoc(); $st_stmt->close(); }
+
+// 1. Query tbl_store_master
+if (!empty($lookup_code)) {
+    $st_stmt = $db->select("SELECT * FROM tbl_store_master WHERE store_code=? LIMIT 1", 's', array($lookup_code));
+    if ($st_stmt && $st_stmt->num_rows > 0) {
+        $store_row = $st_stmt->fetch_assoc();
+    }
 }
+if (!$store_row && !empty($lookup_name)) {
+    $st_stmt = $db->select("SELECT * FROM tbl_store_master WHERE store_name=? LIMIT 1", 's', array($lookup_name));
+    if ($st_stmt && $st_stmt->num_rows > 0) {
+        $store_row = $st_stmt->fetch_assoc();
+    }
+}
+if (!$store_row) {
+    // Fallback: pick first store from tbl_store_master
+    $st_stmt = $db->select("SELECT * FROM tbl_store_master WHERE status='true' ORDER BY id ASC LIMIT 1");
+    if ($st_stmt && $st_stmt->num_rows > 0) {
+        $store_row = $st_stmt->fetch_assoc();
+    }
+}
+
+// 2. Query tbl_warehouse_master
+$wh_code_target = $store_row['warehouse_code'] ?? '';
+if (empty($wh_code_target) && !empty($lookup_code)) {
+    $wh_code_target = $lookup_code;
+}
+
+if (!empty($wh_code_target)) {
+    $wh_stmt = $db->select("SELECT * FROM tbl_warehouse_master WHERE warehouse_code=? LIMIT 1", 's', array($wh_code_target));
+    if ($wh_stmt && $wh_stmt->num_rows > 0) {
+        $wh_row = $wh_stmt->fetch_assoc();
+    }
+}
+if (!$wh_row && !empty($lookup_name)) {
+    $wh_stmt = $db->select("SELECT * FROM tbl_warehouse_master WHERE warehouse_name=? LIMIT 1", 's', array($lookup_name));
+    if ($wh_stmt && $wh_stmt->num_rows > 0) {
+        $wh_row = $wh_stmt->fetch_assoc();
+    }
+}
+if (!$wh_row) {
+    $activeWh = $_SESSION['active_warehouse'] ?? ($_SESSION['warehouse_code'] ?? '');
+    if (!empty($activeWh)) {
+        $wh_stmt = $db->select("SELECT * FROM tbl_warehouse_master WHERE warehouse_code=? LIMIT 1", 's', array($activeWh));
+        if ($wh_stmt && $wh_stmt->num_rows > 0) {
+            $wh_row = $wh_stmt->fetch_assoc();
+        }
+    }
+}
+if (!$wh_row) {
+    // Fallback to first warehouse in tbl_warehouse_master
+    $wh_stmt = $db->select("SELECT * FROM tbl_warehouse_master WHERE status='true' ORDER BY id ASC LIMIT 1");
+    if ($wh_stmt && $wh_stmt->num_rows > 0) {
+        $wh_row = $wh_stmt->fetch_assoc();
+    }
+}
+
+// 3. Apply specifications:
+// RAMALAYA = company_name of tbl_warehouse_master
+if (!empty($wh_row['company_name'])) {
+    $store_name_display = $wh_row['company_name'];
+} elseif (!empty($store_row['company_name'])) {
+    $store_name_display = $store_row['company_name'];
+}
+
+// Varanasi, Uttar Pradesh = `tbl_store_master`.`store_name`, `tbl_store_master`.`location_name`
 if ($store_row) {
-    if (!empty($store_row['store_name'])) $store_name_display = $store_row['store_name'];
-    $addr = trim(($store_row['address1'] ?? '') . (!empty($store_row['address2']) ? ', ' . $store_row['address2'] : ''));
-    if (!empty($addr)) $store_address_display = $addr;
-    if (!empty($store_row['gst_no'])) $store_gstin_display = $store_row['gst_no'];
-    $ph = $store_row['phone_no'] ?: ($store_row['mobile_no1'] ?? '');
-    if (!empty($ph)) $store_phone_display = $ph;
-    if (!empty($store_row['email_id'])) $store_email_display = $store_row['email_id'];
-    if (!empty($store_row['website_link'])) $store_web_display = $store_row['website_link'];
+    $loc_parts = [];
+    if (!empty($store_row['store_name'])) $loc_parts[] = $store_row['store_name'];
+    if (!empty($store_row['location_name'])) $loc_parts[] = $store_row['location_name'];
+    if (!empty($loc_parts)) {
+        $store_address_display = implode(', ', $loc_parts);
+    }
+    // +91-9876543210 = `tbl_store_master`.`mobile`
+    if (!empty($store_row['mobile'])) {
+        $store_phone_display = $store_row['mobile'];
+    }
+    if (!empty($store_row['gst_no'])) {
+        $store_gstin_display = $store_row['gst_no'];
+    }
+    if (!empty($store_row['email'])) {
+        $store_email_display = $store_row['email'];
+    }
+    if (!empty($store_row['website_link'])) {
+        $store_web_display = $store_row['website_link'];
+    }
+    if (!empty($store_row['bill_type'])) {
+        $store_bill_type = strtoupper($store_row['bill_type']);
+    }
+    if (!empty($store_row['footer_text'])) {
+        $store_footer_display = $store_row['footer_text'];
+    }
+} elseif ($wh_row) {
+    $loc_parts = [];
+    if (!empty($wh_row['warehouse_name'])) $loc_parts[] = $wh_row['warehouse_name'];
+    if (!empty($wh_row['location_name'])) $loc_parts[] = $wh_row['location_name'];
+    if (!empty($loc_parts)) {
+        $store_address_display = implode(', ', $loc_parts);
+    }
 }
 
 $bill_time_display = !empty($created_date) ? date('h:i A', strtotime($created_date)) : date('h:i A');
@@ -394,11 +495,17 @@ $bill_date_display = !empty($purchage_date) ? dateformat($purchage_date) : date(
                     </div>
                 </div>
                 
+                <?php if (!empty($store_footer_display) || !empty($store_web_display)): ?>
                 <div style="border-top: 1px dashed #000; margin: 8px 0 6px 0;"></div>
                 <div style="text-align: center; font-size: 10px;">
-                    <div>Thank you for shopping with us!</div>
-                    <div>Visit Again! <?= htmlspecialchars($store_web_display) ?></div>
+                    <?php if (!empty($store_footer_display)): ?>
+                    <div><?= nl2br(htmlspecialchars($store_footer_display)) ?></div>
+                    <?php endif; ?>
+                    <?php if (!empty($store_web_display)): ?>
+                    <div style="margin-top: 2px;"><?= htmlspecialchars($store_web_display) ?></div>
+                    <?php endif; ?>
                 </div>
+                <?php endif; ?>
             </div>
 
             <!-- ==================== A4 STANDARD INVOICE LAYOUT ==================== -->
@@ -470,10 +577,15 @@ $bill_date_display = !empty($purchage_date) ? dateformat($purchage_date) : date(
                 <div style="display: flex; justify-content: space-between; margin-top: 15px;">
                     <div style="width: 55%;">
                         <div style="border: 1px solid #e9ecef; padding: 10px; border-radius: 4px; background: #fafafa; font-size: 11px;">
-                            <strong>Terms &amp; Conditions:</strong><br>
-                            1. Goods once sold will not be taken back without original bill.<br>
-                            2. Subject to jurisdiction of store city.<br>
-                            3. This is a computer generated invoice.
+                            <?php if (!empty($store_row['terms_conditions'])): ?>
+                                <strong>Terms &amp; Conditions:</strong><br>
+                                <?= nl2br(htmlspecialchars($store_row['terms_conditions'])) ?>
+                            <?php else: ?>
+                                <strong>Terms &amp; Conditions:</strong><br>
+                                1. Goods once sold will not be taken back without original bill.<br>
+                                2. Subject to jurisdiction of store city.<br>
+                                3. This is a computer generated invoice.
+                            <?php endif; ?>
                         </div>
                     </div>
                     <div style="width: 40%;">
@@ -523,7 +635,9 @@ $bill_date_display = !empty($purchage_date) ? dateformat($purchage_date) : date(
 
                 <div style="margin-top: 40px; display: flex; justify-content: space-between; align-items: flex-end;">
                     <div style="text-align: center; font-size: 11px; color: #777;">
-                        Thank you for your business!
+                        <?php if (!empty($store_footer_display)): ?>
+                        <?= nl2br(htmlspecialchars($store_footer_display)) ?>
+                        <?php endif; ?>
                     </div>
                     <div style="text-align: center; border-top: 1px solid #999; width: 180px; padding-top: 4px; font-size: 11px;">
                         Authorized Signatory
@@ -586,8 +700,12 @@ $bill_date_display = !empty($purchage_date) ? dateformat($purchage_date) : date(
 
                 <div style="display: flex; justify-content: space-between; align-items: flex-start; font-size: 11px;">
                     <div style="font-size: 10px; color: #666; width: 50%;">
-                        Thank you for shopping with us!<br>
-                        <?= htmlspecialchars($store_web_display) ?>
+                        <?php if (!empty($store_footer_display)): ?>
+                        <?= nl2br(htmlspecialchars($store_footer_display)) ?>
+                        <?php endif; ?>
+                        <?php if (!empty($store_web_display)): ?>
+                        <div style="margin-top: 2px;"><?= htmlspecialchars($store_web_display) ?></div>
+                        <?php endif; ?>
                     </div>
                     <div style="width: 45%;">
                         <div style="display: flex; justify-content: space-between;">

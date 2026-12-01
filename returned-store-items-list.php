@@ -43,9 +43,24 @@
       redirectTo('returned-store-items-list.php', $msg, $code);
    }
 
-   $stores_query = "SELECT id, store_name, location_name FROM tbl_store_master WHERE status = 'true' ORDER BY store_name ASC";
-   $stores_res = $db->query($stores_query);
+   $storeContext = get_current_store_context();
    $stores_list = array();
+   $warehouses_list = array();
+   if ($storeContext['is_warehouse']) {
+       $whCodeEsc = mysqli_real_escape_string($conn, $storeContext['warehouse_code']);
+       $stores_query = "SELECT id, store_name, location_name FROM tbl_store_master WHERE status = 'true' AND warehouse_code = '$whCodeEsc' ORDER BY store_name ASC";
+   } elseif ($storeContext['is_admin']) {
+       $stores_query = "SELECT id, store_name, location_name FROM tbl_store_master WHERE status = 'true' ORDER BY store_name ASC";
+       $wq = $db->query("SELECT id, warehouse_code, warehouse_name FROM tbl_warehouse_master WHERE status = 'true' ORDER BY warehouse_name ASC");
+       if ($wq) {
+           while ($w = $wq->fetch_assoc()) {
+               $warehouses_list[] = $w;
+           }
+       }
+   } else {
+       $stores_query = "SELECT id, store_name, location_name FROM tbl_store_master WHERE status = 'true' AND store_code = '" . mysqli_real_escape_string($conn, $storeContext['store_code']) . "' ORDER BY store_name ASC";
+   }
+   $stores_res = $db->query($stores_query);
    if ($stores_res) {
        while ($s = $stores_res->fetch_assoc()) {
            $stores_list[] = $s;
@@ -113,13 +128,33 @@
                      </div>
                      <div class="col-md-2 col-sm-4">
                         <div class="form-group">
-                           <label><small>Filter Store</small></label>
+                           <label><small>Filter Store / Warehouse</small></label>
+                           <?php if ($storeContext['is_admin'] || $storeContext['is_warehouse']): ?>
                            <select name="store_id" class="form-control store-filter" style="font-size:12px;">
-                              <option value="">All Stores</option>
-                              <?php foreach ($stores_list as $st) { ?>
-                                 <option value="<?= $st['id'] ?>"><?= htmlspecialchars($st['store_name']) ?></option>
-                              <?php } ?>
+                              <option value=""><?= $storeContext['is_warehouse'] ? 'All (Warehouse & Stores)' : 'All Stores & Warehouses' ?></option>
+                              <?php if ($storeContext['is_warehouse']): ?>
+                                 <option value="WH_DIRECT">Warehouse: <?= htmlspecialchars($storeContext['warehouse_name'] ?: $storeContext['warehouse_code']) ?> (Direct Stock)</option>
+                              <?php elseif (!empty($warehouses_list)): ?>
+                                 <optgroup label="Warehouses (Direct Stock)">
+                                    <?php foreach ($warehouses_list as $wh): ?>
+                                       <option value="WH_DIRECT:<?= htmlspecialchars($wh['warehouse_code']) ?>">Warehouse: <?= htmlspecialchars($wh['warehouse_name']) ?> (Direct)</option>
+                                    <?php endforeach; ?>
+                                 </optgroup>
+                              <?php endif; ?>
+                              <?php if (!empty($stores_list)): ?>
+                                 <optgroup label="Stores">
+                                    <?php foreach ($stores_list as $st) { ?>
+                                       <option value="<?= $st['id'] ?>" <?= (!$storeContext['is_global'] && !$storeContext['is_warehouse'] && $storeContext['store_id'] == $st['id']) ? 'selected' : '' ?>><?= htmlspecialchars($st['store_name']) ?></option>
+                                    <?php } ?>
+                                 </optgroup>
+                              <?php endif; ?>
                            </select>
+                           <?php else: ?>
+                           <select class="form-control store-filter" style="font-size:12px;" disabled>
+                              <option value="<?= $storeContext['store_id'] ?>" selected><?= htmlspecialchars($storeContext['store_name']) ?></option>
+                           </select>
+                           <input type="hidden" name="store_id" value="<?= $storeContext['store_id'] ?>">
+                           <?php endif; ?>
                         </div>
                      </div>
                      <div class="col-md-2 col-sm-4">

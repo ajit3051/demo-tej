@@ -5,12 +5,32 @@
    
    $db = connect();
    
-   $stores_query = "SELECT id, store_name, location_name FROM tbl_store_master WHERE status = 'true' ORDER BY store_name ASC";
-   $stores_res = $db->query($stores_query);
+   $storeContext = get_current_store_context();
    $stores_list = array();
+   $warehouses_list = array();
+
+   if (!empty($storeContext['is_warehouse'])) {
+       $whCodeEsc = mysqli_real_escape_string($conn, $storeContext['warehouse_code']);
+       $stores_query = "SELECT id, store_name, location_name FROM tbl_store_master WHERE status = 'true' AND warehouse_code = '$whCodeEsc' ORDER BY store_name ASC";
+       $wh_res = $db->query("SELECT id, warehouse_code, warehouse_name, location_name FROM tbl_warehouse_master WHERE status = 'true' AND warehouse_code = '$whCodeEsc' ORDER BY warehouse_name ASC");
+   } elseif (!empty($storeContext['is_admin'])) {
+       $stores_query = "SELECT id, store_name, location_name FROM tbl_store_master WHERE status = 'true' ORDER BY store_name ASC";
+       $wh_res = $db->query("SELECT id, warehouse_code, warehouse_name, location_name FROM tbl_warehouse_master WHERE status = 'true' ORDER BY warehouse_name ASC");
+   } else {
+       $stCodeEsc = mysqli_real_escape_string($conn, $storeContext['store_code'] ?? '');
+       $stores_query = "SELECT id, store_name, location_name FROM tbl_store_master WHERE status = 'true' AND store_code = '$stCodeEsc' ORDER BY store_name ASC";
+       $wh_res = null;
+   }
+
+   $stores_res = $db->query($stores_query);
    if ($stores_res) {
        while ($s = $stores_res->fetch_assoc()) {
            $stores_list[] = $s;
+       }
+   }
+   if ($wh_res) {
+       while ($w = $wh_res->fetch_assoc()) {
+           $warehouses_list[] = $w;
        }
    }
    
@@ -389,12 +409,23 @@
                   </div>
                   <div class="col-sm-6">
                      <div class="form-group">
-                        <label style="font-weight: 600; font-size: 13px;">Select Store <span class="text-danger">*</span></label>
+                        <label style="font-weight: 600; font-size: 13px;">Select Target Store / Warehouse <span class="text-danger">*</span></label>
                         <select class="form-control" name="store_id" id="st_store_id" required style="font-weight: 500;">
-                           <option value="">-- Choose Target Store --</option>
-                           <?php foreach ($stores_list as $st) { ?>
-                              <option value="<?= $st['id'] ?>"><?= htmlspecialchars($st['store_name']) ?> (<?= htmlspecialchars($st['location_name']) ?>)</option>
-                           <?php } ?>
+                           <option value="">-- Choose Target Store / Warehouse --</option>
+                           <?php if (!empty($warehouses_list)): ?>
+                              <optgroup label="Warehouses (Direct Stock)">
+                                 <?php foreach ($warehouses_list as $wh) { ?>
+                                    <option value="WH:<?= htmlspecialchars($wh['warehouse_code']) ?>">Warehouse: <?= htmlspecialchars($wh['warehouse_name']) ?> (<?= htmlspecialchars($wh['location_name']) ?>)</option>
+                                 <?php } ?>
+                              </optgroup>
+                           <?php endif; ?>
+                           <?php if (!empty($stores_list)): ?>
+                              <optgroup label="Stores">
+                                 <?php foreach ($stores_list as $st) { ?>
+                                    <option value="<?= $st['id'] ?>">Store: <?= htmlspecialchars($st['store_name']) ?> (<?= htmlspecialchars($st['location_name']) ?>)</option>
+                                 <?php } ?>
+                              </optgroup>
+                           <?php endif; ?>
                         </select>
                      </div>
                   </div>

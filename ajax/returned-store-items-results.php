@@ -23,10 +23,56 @@ $columns = 'id, purchase_id, store_id, store_name, bill_number, invoice_number, 
 
 $query = "SELECT $columns FROM tbl_store_items WHERE status = 'moved in stock'";
 
-if ($store_id > 0) {
-   $query .= " AND store_id = ?";
-   $params .= 'i';
-   $fields[] = $store_id;
+$raw_store_id = trim((string)($_REQUEST['store_id'] ?? ''));
+$ctx = get_current_store_context();
+
+if ($raw_store_id !== '') {
+   if ($raw_store_id === 'WH_DIRECT') {
+      $whName = $ctx['warehouse_name'] ?? '';
+      $whCode = $ctx['warehouse_code'] ?? '';
+      $query .= " AND (store_name = ? OR store_name = ?)";
+      $params .= 'ss';
+      $fields[] = $whName;
+      $fields[] = $whCode;
+   } elseif (strpos($raw_store_id, 'WH_DIRECT:') === 0) {
+      $whReqCode = substr($raw_store_id, 10);
+      $whReqName = $whReqCode;
+      $wstmt = mysqli_prepare($conn, "SELECT warehouse_name FROM tbl_warehouse_master WHERE warehouse_code = ? LIMIT 1");
+      if ($wstmt) {
+         mysqli_stmt_bind_param($wstmt, 's', $whReqCode);
+         mysqli_stmt_execute($wstmt);
+         $wres = mysqli_stmt_get_result($wstmt);
+         if ($wrow = mysqli_fetch_assoc($wres)) {
+            $whReqName = $wrow['warehouse_name'];
+         }
+      }
+      $query .= " AND (store_name = ? OR store_name = ?)";
+      $params .= 'ss';
+      $fields[] = $whReqName;
+      $fields[] = $whReqCode;
+   } elseif (is_numeric($raw_store_id) && (int)$raw_store_id > 0) {
+      $stIdInt = (int)$raw_store_id;
+      $stNameLookup = '';
+      $stLookupStmt = $db->select("SELECT store_name FROM tbl_store_master WHERE id = ? LIMIT 1", 'i', array($stIdInt));
+      if ($stLookupStmt && $stLookupRow = $stLookupStmt->fetch_assoc()) {
+         $stNameLookup = $stLookupRow['store_name'] ?? '';
+      }
+      if (!empty($stNameLookup)) {
+         $query .= " AND (store_id = ? OR store_name = ?)";
+         $params .= 'is';
+         $fields[] = $stIdInt;
+         $fields[] = $stNameLookup;
+      } else {
+         $query .= " AND store_id = ?";
+         $params .= 'i';
+         $fields[] = $stIdInt;
+      }
+   }
+} else {
+   $storeFilter = build_store_filter_sql('tbl_store_items', '', $params, $fields, $ctx);
+   if (!empty($storeFilter)) {
+      $query .= " AND " . $storeFilter;
+   }
 }
 if ($from_date) {
    $query .= " AND DATE(updated_date) >= ?";

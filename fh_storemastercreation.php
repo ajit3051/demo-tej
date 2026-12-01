@@ -8,6 +8,15 @@
       'store_name' => '',
       'company_name' => '',
       'location_name' => '',
+      'warehouse_code' => '',
+      'mobile' => '',
+      'email' => '',
+      'address' => '',
+      'gst_no' => '',
+      'website_link' => '',
+      'bill_type' => '',
+      'terms_conditions' => '',
+      'footer_text' => '',
       'status' => 'true',
       'picture' => ''
    );
@@ -45,58 +54,109 @@
 
    // Update Store Record
    if (isset($_POST['update']) && !empty($edit_id)) {
-      $store_code = $_POST['store_code'];
-      $store_name = $_POST['store_name'];
-      $location_name = $_POST['location_name'];
-      $company_name = $_POST['company_name'];
-      $status = $_POST['status'];
+      $store_code = mysqli_real_escape_string($conn, trim($_POST['store_code'] ?? ''));
+      $store_name = mysqli_real_escape_string($conn, trim($_POST['store_name'] ?? ''));
+      $location_name = mysqli_real_escape_string($conn, trim($_POST['location_name'] ?? ''));
+      $warehouse_code = mysqli_real_escape_string($conn, trim($_POST['warehouse_code'] ?? ''));
+      $mobile = mysqli_real_escape_string($conn, trim($_POST['mobile'] ?? ''));
+      $email = mysqli_real_escape_string($conn, trim($_POST['email'] ?? ''));
+      $address = mysqli_real_escape_string($conn, trim($_POST['address'] ?? ''));
+      $gst_no = mysqli_real_escape_string($conn, trim($_POST['gst_no'] ?? ''));
+      $website_link = mysqli_real_escape_string($conn, trim($_POST['website_link'] ?? ''));
+      $bill_type = mysqli_real_escape_string($conn, trim($_POST['bill_type'] ?? ''));
+      $terms_conditions = mysqli_real_escape_string($conn, trim($_POST['terms_conditions'] ?? ''));
+      $footer_text = mysqli_real_escape_string($conn, trim($_POST['footer_text'] ?? ''));
+      $status = mysqli_real_escape_string($conn, trim($_POST['status'] ?? 'true'));
 
-      $new_picture = uploadStoreFile($_FILES['picture'] ?? null, $path);
-      $picture = !empty($new_picture) ? $new_picture : ($edit_row['picture'] ?? '');
-
-      $store_name = str_replace("'", "\'", $store_name);
-      $store_name = str_replace('"', '\"', $store_name);
-
-      $query = "UPDATE tbl_store_master SET store_code='$store_code', store_name='$store_name', location_name='$location_name', company_name='$company_name', status='$status', picture='$picture' WHERE id='$edit_id'";
-      $run = mysqli_query($conn, $query);
-      if ($run) {
-         echo "
-         <script>
-         document.addEventListener('DOMContentLoaded', function() {
-             showPopup(
-                 'Success!',
-                 'Store Details Updated Successfully 🎉'
-             );
-             setTimeout(function(){ window.location.href = 'fh_storemastercreation.php'; }, 1500);
-         });
-         </script>
-         ";
-      } else {
+      if (empty($warehouse_code)) {
          $msg = '<div class="alert alert-danger alert-dismissible fade1 show">
              <button type="button" class="close" data-dismiss="alert">&times;</button>
-             <strong>Store Update Failed!</strong>
+             <strong>Warehouse is required! A store must always be connected with a warehouse.</strong>
          </div>';
+      } else {
+         $new_picture = uploadStoreFile($_FILES['picture'] ?? null, $path);
+         $picture = !empty($new_picture) ? $new_picture : ($edit_row['picture'] ?? '');
+
+         $query = "UPDATE tbl_store_master SET 
+            store_code='$store_code', 
+            store_name='$store_name', 
+            location_name='$location_name', 
+            warehouse_code='$warehouse_code', 
+            mobile='$mobile', 
+            email='$email', 
+            address='$address', 
+            gst_no='$gst_no', 
+            website_link='$website_link', 
+            bill_type='$bill_type', 
+            terms_conditions='$terms_conditions', 
+            footer_text='$footer_text', 
+            status='$status', 
+            picture='$picture' 
+            WHERE id='$edit_id'";
+         $run = mysqli_query($conn, $query);
+         if ($run) {
+            echo "
+            <script>
+            document.addEventListener('DOMContentLoaded', function() {
+                showPopup(
+                    'Success!',
+                    'Store Details Updated Successfully 🎉'
+                );
+                setTimeout(function(){ window.location.href = 'fh_storemastercreation.php'; }, 1500);
+            });
+            </script>
+            ";
+         } else {
+            $msg = '<div class="alert alert-danger alert-dismissible fade1 show">
+                <button type="button" class="close" data-dismiss="alert">&times;</button>
+                <strong>Store Update Failed!</strong>
+            </div>';
+         }
       }
    }
 
    // Create Store Record
    if (isset($_POST['submit'])) {
-      $store_code = $_POST['store_code'];
-      $store_name = $_POST['store_name'];
-      $location_name = $_POST['location_name'];
-      $company_name = $_POST['company_name'];
-      $status = $_POST['status'];
+      $store_code = mysqli_real_escape_string($conn, trim($_POST['store_code'] ?? ''));
+      $store_name = mysqli_real_escape_string($conn, trim($_POST['store_name'] ?? ''));
+      $location_name = mysqli_real_escape_string($conn, trim($_POST['location_name'] ?? ''));
+      $warehouse_code = mysqli_real_escape_string($conn, trim($_POST['warehouse_code'] ?? ''));
+      $mobile = mysqli_real_escape_string($conn, trim($_POST['mobile'] ?? ''));
+      $email = mysqli_real_escape_string($conn, trim($_POST['email'] ?? ''));
+      $address = mysqli_real_escape_string($conn, trim($_POST['address'] ?? ''));
+      $gst_no = mysqli_real_escape_string($conn, trim($_POST['gst_no'] ?? ''));
+      $website_link = mysqli_real_escape_string($conn, trim($_POST['website_link'] ?? ''));
+      $bill_type = mysqli_real_escape_string($conn, trim($_POST['bill_type'] ?? ''));
+      $terms_conditions = mysqli_real_escape_string($conn, trim($_POST['terms_conditions'] ?? ''));
+      $footer_text = mysqli_real_escape_string($conn, trim($_POST['footer_text'] ?? ''));
+      $status = mysqli_real_escape_string($conn, trim($_POST['status'] ?? 'true'));
 
-      $new_picture = uploadStoreFile($_FILES['picture'] ?? null, $path);
-
-      $dup = mysqli_query($conn, "SELECT * FROM tbl_store_master WHERE store_name='$store_name'");
-      if (mysqli_num_rows($dup) > 0) {
-          $msg = '<div class="alert alert-danger alert-dismissible fade1 show">
-              <button type="button" class="close" data-dismiss="alert">&times;</button>
-              <strong>Store Name Already exist!</strong>
-          </div>';
+      if (empty($warehouse_code)) {
+         $msg = '<div class="alert alert-danger alert-dismissible fade1 show">
+             <button type="button" class="close" data-dismiss="alert">&times;</button>
+             <strong>Warehouse is required! A store must always be connected with a warehouse.</strong>
+         </div>';
       } else {
-          $query = "INSERT INTO tbl_store_master(store_code,store_name,location_name,company_name,status,picture) VALUES('$store_code','$store_name','$location_name','$company_name','$status','$new_picture')";
+         $new_picture = uploadStoreFile($_FILES['picture'] ?? null, $path);
+
+         $dup = mysqli_query($conn, "SELECT * FROM tbl_store_master WHERE store_name='$store_name'");
+         if (mysqli_num_rows($dup) > 0) {
+             $msg = '<div class="alert alert-danger alert-dismissible fade1 show">
+                 <button type="button" class="close" data-dismiss="alert">&times;</button>
+                 <strong>Store Name Already exist!</strong>
+             </div>';
+         } else {
+          $query = "INSERT INTO tbl_store_master (
+             store_code, store_name, location_name, company_name, 
+             warehouse_code, mobile, email, address, gst_no, 
+             website_link, bill_type, terms_conditions, footer_text, 
+             status, picture
+          ) VALUES (
+             '$store_code', '$store_name', '$location_name', '', 
+             '$warehouse_code', '$mobile', '$email', '$address', '$gst_no', 
+             '$website_link', '$bill_type', '$terms_conditions', '$footer_text', 
+             '$status', '$new_picture'
+          )";
           $run = mysqli_query($conn, $query);
           if ($run) {
               echo "
@@ -118,6 +178,7 @@
           }
       } 
    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -178,6 +239,8 @@
                               <div class="form-group">
                                  <?php echo $msg; ?>
                               </div>
+
+                              <!-- Row 1: Store Code, Store Name, Location Name -->
                               <div class="row">
                                  <div class="col-sm-4">
                                     <div class="form-group">
@@ -201,18 +264,73 @@
                                  </div>
                                  <div class="col-sm-4">
                                     <div class="form-group">
-                                       <label>Company Name</label><label class="text-required">*</label>
-                                       <input type="text" class="form-control" name="company_name" id="company_name" value="<?php echo htmlspecialchars($edit_row['company_name'] ?? ''); ?>" placeholder="Enter Your Company Name" required>
-                                    </div>
-                                 </div>
-                              </div>
-                              <div class="row">
-                                 <div class="col-sm-4">
-                                    <div class="form-group">
                                        <label>Location Name</label><label class="text-required">*</label>
                                        <input type="text" class="form-control" name="location_name" id="location_name" value="<?php echo htmlspecialchars($edit_row['location_name'] ?? ''); ?>" placeholder="Enter Your Location Name" required>
                                     </div>
                                  </div>
+                              </div>
+
+                              <!-- Row 2: Warehouse Master Dropdown, Mobile, Email -->
+                              <div class="row">
+                                 <div class="col-sm-4">
+                                    <div class="form-group">
+                                       <label>Warehouse Master</label><label class="text-required">*</label>
+                                       <select name="warehouse_code" class="form-control" id="warehouse_code" required>
+                                          <option value="">Select Warehouse Master</option>
+                                          <?php
+                                             $wquery = mysqli_query($conn, "SELECT warehouse_code, warehouse_name FROM tbl_warehouse_master ORDER BY warehouse_name ASC");
+                                             if ($wquery) {
+                                                while ($wrow = mysqli_fetch_assoc($wquery)) {
+                                                   $selected = (($edit_row['warehouse_code'] ?? '') == $wrow['warehouse_code']) ? 'selected' : '';
+                                                   echo "<option value=\"" . htmlspecialchars($wrow['warehouse_code']) . "\" {$selected}>" . htmlspecialchars($wrow['warehouse_name']) . " (" . htmlspecialchars($wrow['warehouse_code']) . ")</option>";
+                                                }
+                                             }
+                                          ?>
+                                       </select>
+                                    </div>
+                                 </div>
+                                 <div class="col-sm-4">
+                                    <div class="form-group">
+                                       <label>Mobile</label>
+                                       <input type="text" class="form-control" name="mobile" id="mobile" value="<?php echo htmlspecialchars($edit_row['mobile'] ?? ''); ?>" placeholder="Enter Mobile Number">
+                                    </div>
+                                 </div>
+                                 <div class="col-sm-4">
+                                    <div class="form-group">
+                                       <label>Email</label>
+                                       <input type="email" class="form-control" name="email" id="email" value="<?php echo htmlspecialchars($edit_row['email'] ?? ''); ?>" placeholder="Enter Email Address">
+                                    </div>
+                                 </div>
+                              </div>
+
+                              <!-- Row 3: GST No, Website Link, Bill Type -->
+                              <div class="row">
+                                 <div class="col-sm-4">
+                                    <div class="form-group">
+                                       <label>GST No</label>
+                                       <input type="text" class="form-control" name="gst_no" id="gst_no" value="<?php echo htmlspecialchars($edit_row['gst_no'] ?? ''); ?>" placeholder="Enter GST Number">
+                                    </div>
+                                 </div>
+                                 <div class="col-sm-4">
+                                    <div class="form-group">
+                                       <label>Website Link</label>
+                                       <input type="text" class="form-control" name="website_link" id="website_link" value="<?php echo htmlspecialchars($edit_row['website_link'] ?? ''); ?>" placeholder="Enter Website Link">
+                                    </div>
+                                 </div>
+                                 <div class="col-sm-4">
+                                    <div class="form-group">
+                                       <label>Bill Type</label>
+                                       <select name="bill_type" class="form-control" id="bill_type">
+                                          <option value="">Select Bill Type</option>
+                                          <option value="Cash Memo" <?php if (($edit_row['bill_type'] ?? '') == 'Cash Memo') echo 'selected'; ?>>Cash Memo</option>
+                                          <option value="Tax Invoice" <?php if (($edit_row['bill_type'] ?? '') == 'Tax Invoice') echo 'selected'; ?>>Tax Invoice</option>
+                                       </select>
+                                    </div>
+                                 </div>
+                              </div>
+
+                              <!-- Row 4: Store Image, Status -->
+                              <div class="row">
                                  <div class="col-sm-4">
                                     <div class="form-group">
                                        <label>Store Image / Logo</label>
@@ -237,6 +355,29 @@
                                     </div>
                                  </div>
                               </div>
+
+                              <!-- Row 5: Address, Terms and Conditions, Footer text on invoice -->
+                              <div class="row">
+                                 <div class="col-sm-4">
+                                    <div class="form-group">
+                                       <label>Address</label>
+                                       <textarea class="form-control" name="address" id="address" rows="3" placeholder="Enter Address"><?php echo htmlspecialchars($edit_row['address'] ?? ''); ?></textarea>
+                                    </div>
+                                 </div>
+                                 <div class="col-sm-4">
+                                    <div class="form-group">
+                                       <label>Terms and Conditions</label>
+                                       <textarea class="form-control" name="terms_conditions" id="terms_conditions" rows="3" placeholder="Enter Terms and Conditions"><?php echo htmlspecialchars($edit_row['terms_conditions'] ?? ''); ?></textarea>
+                                    </div>
+                                 </div>
+                                 <div class="col-sm-4">
+                                    <div class="form-group">
+                                       <label>Footer Text on Invoice</label>
+                                       <textarea class="form-control" name="footer_text" id="footer_text" rows="3" placeholder="Enter Footer Text on Invoice"><?php echo htmlspecialchars($edit_row['footer_text'] ?? ''); ?></textarea>
+                                    </div>
+                                 </div>
+                              </div>
+
                               <br>
                               <div class="container-fluid">
                                  <div class="row">
@@ -301,7 +442,10 @@
                                        <th class="text-center-align">Image</th>
                                        <th>Store Code</th>
                                        <th>Store Name</th>
-                                       <th>Company Name</th>
+                                       <th>Warehouse</th>
+                                       <th>Mobile</th>
+                                       <th>GST No</th>
+                                       <th>Bill Type</th>
                                        <th>Location Name</th>
                                     </tr>
                                  </thead>
@@ -310,13 +454,15 @@
                                        $init_page = 1;
                                        $init_perpage = isset($_SESSION["_RECORDPERPAGE_"]) && $_SESSION["_RECORDPERPAGE_"] ? (int)$_SESSION["_RECORDPERPAGE_"] : 20;
                                        $init_offset = ($init_page - 1) * $init_perpage;
-                                       $query = mysqli_query($conn, "SELECT * FROM tbl_store_master ORDER BY id DESC LIMIT $init_offset, $init_perpage"); 
+                                       $query = mysqli_query($conn, "SELECT s.*, w.warehouse_name FROM tbl_store_master s LEFT JOIN tbl_warehouse_master w ON s.warehouse_code = w.warehouse_code ORDER BY s.id DESC LIMIT $init_offset, $init_perpage"); 
                                        $countQuery = mysqli_query($conn, "SELECT COUNT(*) as total FROM tbl_store_master");
                                        $countRow = mysqli_fetch_assoc($countQuery);
                                        $totalRecords = $countRow['total'] ?? 0;
                                        $store_list = array();
-                                       while ($s = mysqli_fetch_array($query)) {
-                                          $store_list[] = $s;
+                                       if ($query) {
+                                          while ($s = mysqli_fetch_array($query)) {
+                                             $store_list[] = $s;
+                                          }
                                        }
                                        $i = $init_offset + 1;
                                        foreach ($store_list as $row) {
@@ -352,7 +498,10 @@
                                        </td>
                                        <td class="td-middle"><code><?php echo htmlspecialchars($row['store_code'] ?? ''); ?></code></td>
                                        <td class="td-middle-bold"><?php echo htmlspecialchars(substr($row['store_name'] ?? '', 0, 50)); ?></td>
-                                       <td class="td-middle"><?php echo htmlspecialchars(substr($row['company_name'] ?? '', 0, 50)); ?></td>
+                                       <td class="td-middle"><?php echo !empty($row['warehouse_name']) ? htmlspecialchars($row['warehouse_name']) : (!empty($row['warehouse_code']) ? htmlspecialchars($row['warehouse_code']) : '-'); ?></td>
+                                       <td class="td-middle"><?php echo htmlspecialchars($row['mobile'] ?? '-'); ?></td>
+                                       <td class="td-middle"><?php echo htmlspecialchars($row['gst_no'] ?? '-'); ?></td>
+                                       <td class="td-middle"><?php echo !empty($row['bill_type']) ? '<span class="label label-info badge-status-sm">' . htmlspecialchars($row['bill_type']) . '</span>' : '-'; ?></td>
                                        <td class="td-middle"><?php echo htmlspecialchars(substr($row['location_name'] ?? '', 0, 50)); ?></td>
                                     </tr>
                                     <?php } ?>
@@ -389,12 +538,44 @@
                                                    <td><strong><?php echo htmlspecialchars($row['store_name'] ?? ''); ?></strong></td>
                                                 </tr>
                                                 <tr>
-                                                   <th>Company Name</th>
-                                                   <td><?php echo htmlspecialchars($row['company_name'] ?? ''); ?></td>
+                                                   <th>Warehouse</th>
+                                                   <td><?php echo !empty($row['warehouse_name']) ? htmlspecialchars($row['warehouse_name']) . ' (' . htmlspecialchars($row['warehouse_code']) . ')' : (!empty($row['warehouse_code']) ? htmlspecialchars($row['warehouse_code']) : '-'); ?></td>
                                                 </tr>
                                                 <tr>
                                                    <th>Location Name</th>
                                                    <td><?php echo htmlspecialchars($row['location_name'] ?? ''); ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Mobile</th>
+                                                   <td><?php echo htmlspecialchars($row['mobile'] ?? '-'); ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Email</th>
+                                                   <td><?php echo htmlspecialchars($row['email'] ?? '-'); ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>GST No</th>
+                                                   <td><?php echo htmlspecialchars($row['gst_no'] ?? '-'); ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Website Link</th>
+                                                   <td><?php echo !empty($row['website_link']) ? '<a href="' . htmlspecialchars($row['website_link']) . '" target="_blank">' . htmlspecialchars($row['website_link']) . '</a>' : '-'; ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Bill Type</th>
+                                                   <td><?php echo !empty($row['bill_type']) ? '<span class="label label-info badge-status-sm">' . htmlspecialchars($row['bill_type']) . '</span>' : '-'; ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Address</th>
+                                                   <td><?php echo nl2br(htmlspecialchars($row['address'] ?? '-')); ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Terms and Conditions</th>
+                                                   <td><?php echo nl2br(htmlspecialchars($row['terms_conditions'] ?? '-')); ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Footer Text on Invoice</th>
+                                                   <td><?php echo nl2br(htmlspecialchars($row['footer_text'] ?? '-')); ?></td>
                                                 </tr>
                                                 <tr>
                                                    <th>Status</th>

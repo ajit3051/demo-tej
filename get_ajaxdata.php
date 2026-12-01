@@ -169,6 +169,12 @@ if ($function == 'setPerpageValue') {
     $db = connect();
     $query = "SELECT * FROM tbl_purchase WHERE status = 'success'";
 
+    $ctx = get_current_store_context();
+    $storeFilter = build_store_filter_sql('tbl_purchase', '', $params, $fields, $ctx);
+    if (!empty($storeFilter)) {
+        $query .= " AND " . $storeFilter;
+    }
+
     if ($type == 'item_name') {
 
         $query .= " AND (item_name LIKE CONCAT('%', ?, '%'))";
@@ -325,21 +331,38 @@ if ($function == 'setPerpageValue') {
         }
     }
 
-    $query = $db->select(
-        "SELECT p.*, 
-                COALESCE((SELECT SUM(qty) FROM tbl_purchase WHERE barcode_number = ? AND status = ?), 0)
-                - COALESCE((SELECT SUM(qty) FROM tbl_bill WHERE barcode_number = ?), 0) AS total_qty
-        FROM tbl_purchase p 
-        WHERE p.barcode_number = ? AND p.status = ?",
-        'sssss',
-        $barcode,
-        'success',
-        $barcode,
-        $barcode,
-        'success'
-    );
+    $ctx = get_current_store_context();
+    $purParams = 'ss';
+    $purFields = array($barcode, 'success');
+    $purFilter = build_store_filter_sql('tbl_purchase', '', $purParams, $purFields, $ctx);
+    $purWhere = " WHERE barcode_number = ? AND status = ?";
+    if (!empty($purFilter)) {
+        $purWhere .= " AND " . $purFilter;
+    }
 
-    $row = $query->fetch_assoc();
+    $billParams = 's';
+    $billFields = array($barcode);
+    $billFilter = build_store_filter_sql('tbl_bill', '', $billParams, $billFields, $ctx);
+    $billWhere = " WHERE barcode_number = ?";
+    if (!empty($billFilter)) {
+        $billWhere .= " AND " . $billFilter;
+    }
+
+    $purQtyQuery = $db->select("SELECT COALESCE(SUM(GREATEST(0, CAST(qty AS SIGNED) - transferred_qty)), 0) AS pur_qty FROM tbl_purchase $purWhere", $purParams, $purFields);
+    $purQtyRow = $purQtyQuery ? $purQtyQuery->fetch_assoc() : null;
+    $purchasedQty = (int)($purQtyRow['pur_qty'] ?? 0);
+
+    $billQtyQuery = $db->select("SELECT COALESCE(SUM(qty), 0) AS bill_qty FROM tbl_bill $billWhere", $billParams, $billFields);
+    $billQtyRow = $billQtyQuery ? $billQtyQuery->fetch_assoc() : null;
+    $billedQty = (int)($billQtyRow['bill_qty'] ?? 0);
+
+    $calculatedTotalQty = max(0, $purchasedQty - $billedQty);
+
+    $pQuery = $db->select("SELECT * FROM tbl_purchase WHERE barcode_number = ? AND status = 'success' ORDER BY id DESC LIMIT 1", 's', array($barcode));
+    $row = $pQuery ? $pQuery->fetch_assoc() : null;
+    if ($row) {
+        $row['total_qty'] = $calculatedTotalQty;
+    }
 
     if (!$row || empty($row['id'])) {
         $imQuery = $db->select("SELECT * FROM tbl_item_master WHERE barcode_no = ? AND status = 'true' LIMIT 1", 's', $barcode);
@@ -563,6 +586,9 @@ if ($function == 'setPerpageValue') {
     }
 
     if ($row) {
+        $availQty = get_purchase_row_available_qty($row);
+        $row['purchased_qty'] = (int)($row['qty'] ?? 0);
+        $row['qty'] = $availQty;
         echo json_encode(['status' => true, 'data' => $row]);
     } else {
         echo json_encode(['status' => false, 'message' => 'Item not found']);
@@ -572,7 +598,7 @@ if ($function == 'setPerpageValue') {
     $db = connect();
     $purchase_id = (int)($_POST['purchase_id'] ?? 0);
     $stock_qty = (int)($_POST['stock_qty'] ?? 0);
-    $store_id = (int)($_POST['store_id'] ?? 0);
+    $raw_target = trim((string)($_POST['store_id'] ?? ''));
     $barcode_number = trim($_POST['barcode_number'] ?? '');
     $item_name = trim($_POST['item_name'] ?? '');
 
@@ -580,16 +606,39 @@ if ($function == 'setPerpageValue') {
         echo json_encode(['status' => false, 'message' => 'Please enter a valid stock quantity']);
         exit;
     }
-    if ($store_id <= 0) {
-        echo json_encode(['status' => false, 'message' => 'Please select a target store']);
+    if ($raw_target === '') {
+        echo json_encode(['status' => false, 'message' => 'Please select a target store or warehouse']);
         exit;
     }
 
-    // Fetch store details
+    // Fetch store or warehouse details
+    $store_id = 0;
     $store_name = '';
-    $s_stmt = $db->select("SELECT store_name FROM tbl_store_master WHERE id = ? LIMIT 1", 'i', array($store_id));
-    if ($s_stmt && $s_row = $s_stmt->fetch_assoc()) {
-        $store_name = $s_row['store_name'];
+    $target_s_code = '';
+    $target_location = '';
+
+    if (strpos($raw_target, 'WH:') === 0) {
+        $whTarget = substr($raw_target, 3);
+        $w_stmt = $db->select("SELECT id, warehouse_code, warehouse_name, location_name FROM tbl_warehouse_master WHERE warehouse_code = ? OR id = ? LIMIT 1", 'ss', array($whTarget, $whTarget));
+        if ($w_stmt && $w_row = $w_stmt->fetch_assoc()) {
+            $store_name = $w_row['warehouse_name'];
+            $target_s_code = $w_row['warehouse_code'];
+            $target_location = $w_row['location_name'] ?? '';
+            $store_id = 0;
+        }
+    } elseif (is_numeric($raw_target) && (int)$raw_target > 0) {
+        $store_id = (int)$raw_target;
+        $s_stmt = $db->select("SELECT id, store_code, store_name, location_name FROM tbl_store_master WHERE id = ? LIMIT 1", 'i', array($store_id));
+        if ($s_stmt && $s_row = $s_stmt->fetch_assoc()) {
+            $store_name = $s_row['store_name'];
+            $target_s_code = $s_row['store_code'] ?? '';
+            $target_location = $s_row['location_name'] ?? '';
+        }
+    }
+
+    if (empty($store_name)) {
+        echo json_encode(['status' => false, 'message' => 'Target store or warehouse not found']);
+        exit;
     }
 
     // Fetch purchase record
@@ -618,40 +667,151 @@ if ($function == 'setPerpageValue') {
         exit;
     }
 
-    $current_qty = (int)($purch_row['qty'] ?? 0);
+    $orig_qty = (int)($purch_row['qty'] ?? 0);
+    $current_qty = get_purchase_row_available_qty($purch_row);
     if ($current_qty <= 0) {
         echo json_encode(['status' => false, 'message' => 'This purchase item has 0 available quantity']);
         exit;
     }
     if ($stock_qty > $current_qty) {
-        echo json_encode(['status' => false, 'message' => "Transfer quantity ($stock_qty) cannot exceed available purchase quantity ($current_qty)"]);
+        echo json_encode(['status' => false, 'message' => "Transfer quantity ($stock_qty) cannot exceed available quantity ($current_qty of $orig_qty purchased)"]);
         exit;
     }
 
-    $bill_number = $purch_row['bill_number'] ?? '';
-    $invoice_number = $purch_row['invoice_number'] ?? '';
-    $account_name = $purch_row['account_name'] ?? '';
-    $bc = $barcode_number !== '' ? $barcode_number : ($purch_row['barcode_number'] ?? '');
-    $iname = $item_name !== '' ? $item_name : ($purch_row['item_name'] ?? '');
-    $item_type = $purch_row['item_type'] ?? '';
-    $category = $purch_row['category'] ?? '';
-    $brand = $purch_row['brand'] ?? '';
-    $size = $purch_row['size'] ?? '';
-    $color = $purch_row['color'] ?? '';
-    $style = $purch_row['style'] ?? '';
-    $mou_name = $purch_row['mou_name'] ?? '';
-    $rate = $purch_row['rate'] ?? '';
-    $purchase_price = $purch_row['purchase_price'] ?? '';
-    $mrp = $purch_row['mrp'] ?? '';
-    $selling_price = $purch_row['selling_price'] ?? '';
-    $gst = $purch_row['gst'] ?? '';
-    $gst_amount = $purch_row['gst_amount'] ?? '';
-    $taxable_amount = $purch_row['taxable_amount'] ?? '';
-    $amount = $purch_row['amount'] ?? '';
-
     $now = date('Y-m-d H:i:s');
+    $pp = (float)($purch_row['purchase_price'] ?? 0);
+    $rate_val = (float)($purch_row['rate'] ?? $pp);
+    $gst_per = (float)($purch_row['gst'] ?? 0);
+    $gst_type = $purch_row['gst_type'] ?? 'Inclusive';
+    $under_gst = $purch_row['under_gst'] ?? 'Local';
 
-    $query = "INSERT INTO tbl_store_items (
+    if ($pp > 0) {
+        $transferred_net = $pp * $stock_qty;
+        if ($gst_type === 'Inclusive' && $gst_per > 0) {
+            $transferred_gst_amt = round(($transferred_net * $gst_per) / (100 + $gst_per), 2);
+            $transferred_amt = round($transferred_net, 2);
+            $transferred_taxable = round($transferred_amt - $transferred_gst_amt, 2);
+        } elseif ($gst_type === 'Exclusive' && $gst_per > 0) {
+            $transferred_gst_amt = round(($transferred_net * $gst_per) / 100, 2);
+            $transferred_taxable = round($transferred_net, 2);
+            $transferred_amt = round($transferred_taxable + $transferred_gst_amt, 2);
+        } else {
+            $transferred_gst_amt = 0.00;
+            $transferred_taxable = round($transferred_net, 2);
+            $transferred_amt = round($transferred_net, 2);
+        }
+    } else {
+        $transferred_gst_amt = 0.00;
+        $transferred_taxable = 0.00;
+        $transferred_amt = 0.00;
+    }
+
+    $cgst = '0.00';
+    $sgst = '0.00';
+    if ($under_gst === 'Local' && $transferred_gst_amt > 0) {
+        $halfGst = round($transferred_gst_amt / 2, 2);
+        $cgst = sprintf('%0.2f', $halfGst);
+        $sgst = sprintf('%0.2f', $transferred_gst_amt - $halfGst);
+    }
+
+    $source_transfer_by = !empty($purch_row['store_name']) ? $purch_row['store_name'] : (!empty($purch_row['s_code']) ? $purch_row['s_code'] : 'Warehouse');
+    $p_date = !empty($purch_row['purchage_date']) ? $purch_row['purchage_date'] : date('Y-m-d');
+    $inv_date = !empty($purch_row['invoice_date']) ? $purch_row['invoice_date'] : $p_date;
+    $remarks_text = "Stock transfer from " . $source_transfer_by . " (" . $stock_qty . " qty)";
+    $sp_val = $purch_row['sp'] ?? ($purch_row['selling_price'] ?? ($purch_row['rate'] ?? '0.00'));
+    if (empty($sp_val)) { $sp_val = '0.00'; }
+
+    // 1. Create entry in tbl_purchase for the destination store / warehouse
+    $purchase_insert_sql = "INSERT INTO tbl_purchase (
+        purchage_date, bill_number, gst_type, under_gst, bill_type,
+        s_code, store_name, transfer_by, location, mobile_number,
+        account_name, payment_mode, pay_cash, pay_upi, pay_card, pay_credit,
+        item_name, barcode_number, item_type, article_no,
+        category, sub_category, brand, color, style, size,
+        bbr_qty, qty, mou_name, rate,
+        purchase_price, percent_discount, discount_amt, after_pp,
+        mrp, sp, discount_percent2, discount_amount2, selling_price, net_price,
+        gst, cgst, sgst, gst_amount, taxable_amount, amount, total_amount2,
+        packing_amount, delivery_amount, other_amount, labour_amount,
+        percent_total_discount, discount_total_amount,
+        invoice_number, invoice_date, remarks, ac_code, status,
+        created_date, updated_date
+    ) VALUES (
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?,
+        ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?,
+        ?, ?,
+        ?, ?, ?, ?, 'success',
+        ?, ?
+    )";
+
+    $purchase_params = str_repeat('s', 59);
+    $purchase_fields = array(
+        $p_date,
+        $purch_row['bill_number'] ?? '',
+        $gst_type,
+        $under_gst,
+        $purch_row['bill_type'] ?? 'Tax-Bill',
+        $target_s_code,
+        $store_name,
+        $source_transfer_by,
+        $target_location,
+        $purch_row['mobile_number'] ?? '',
+        $purch_row['account_name'] ?? '',
+        $purch_row['payment_mode'] ?? '',
+        '0.00', '0.00', '0.00', '0.00',
+        $purch_row['item_name'] ?? '',
+        $purch_row['barcode_number'] ?? '',
+        $purch_row['item_type'] ?? '',
+        $purch_row['article_no'] ?? '',
+        $purch_row['category'] ?? '',
+        $purch_row['sub_category'] ?? '',
+        $purch_row['brand'] ?? '',
+        $purch_row['color'] ?? '',
+        $purch_row['style'] ?? '',
+        $purch_row['size'] ?? '',
+        '0',
+        (string)$stock_qty,
+        $purch_row['mou_name'] ?? '',
+        (string)$rate_val,
+        (string)$pp,
+        $purch_row['percent_discount'] ?? '0',
+        $purch_row['discount_amt'] ?? '0',
+        $purch_row['after_pp'] ?? (string)$pp,
+        $purch_row['mrp'] ?? '0',
+        $sp_val,
+        $purch_row['discount_percent2'] ?? '0',
+        $purch_row['discount_amount2'] ?? '0',
+        $purch_row['selling_price'] ?? '0',
+        $purch_row['net_price'] ?? (string)$pp,
+        (string)$gst_per,
+        (string)$cgst,
+        (string)$sgst,
+        sprintf('%0.2f', $transferred_gst_amt),
+        sprintf('%0.2f', $transferred_taxable),
+        sprintf('%0.2f', $transferred_amt),
+        sprintf('%0.2f', $transferred_amt),
+        '0.00', '0.00', '0.00', '0.00',
+        '0.00', '0.00',
+        $purch_row['invoice_number'] ?? '',
+        $inv_date,
+        $remarks_text,
+        $purch_row['ac_code'] ?? '',
+        $now,
+        $now
+    );
+
+    $new_purchase_id = $db->insert($purchase_insert_sql, $purchase_params, $purchase_fields);
+
+    // 2. Also insert into tbl_store_items for inventory tracking
+    $store_items_sql = "INSERT INTO tbl_store_items (
         purchase_id, store_id, store_name, bill_number, invoice_number, account_name,
         barcode_number, item_name, item_type, category, brand, size, color, style,
         qty, mou_name, rate, purchase_price, mrp, selling_price, gst, gst_amount,
@@ -663,71 +823,84 @@ if ($function == 'setPerpageValue') {
         ?, ?, 'active', ?, ?
     )";
 
-    $params = 'iisssssssssssissssssssssss';
-    $fields = array(
-        $purchase_id,
+    $linked_pid = $new_purchase_id ? $new_purchase_id : ($purch_row['id'] ?? 0);
+    $si_params = 'iisssssssssssissssssssssss';
+    $si_fields = array(
+        $linked_pid,
         $store_id,
         $store_name,
-        $bill_number,
-        $invoice_number,
-        $account_name,
-        $bc,
-        $iname,
-        $item_type,
-        $category,
-        $brand,
-        $size,
-        $color,
-        $style,
+        $purch_row['bill_number'] ?? '',
+        $purch_row['invoice_number'] ?? '',
+        $purch_row['account_name'] ?? '',
+        $purch_row['barcode_number'] ?? '',
+        $purch_row['item_name'] ?? '',
+        $purch_row['item_type'] ?? '',
+        $purch_row['category'] ?? '',
+        $purch_row['brand'] ?? '',
+        $purch_row['size'] ?? '',
+        $purch_row['color'] ?? '',
+        $purch_row['style'] ?? '',
         $stock_qty,
-        $mou_name,
-        $rate,
-        $purchase_price,
-        $mrp,
-        $selling_price,
-        $gst,
-        $gst_amount,
-        $taxable_amount,
-        $amount,
+        $purch_row['mou_name'] ?? '',
+        $purch_row['rate'] ?? '',
+        $purch_row['purchase_price'] ?? '',
+        $purch_row['mrp'] ?? '',
+        $purch_row['selling_price'] ?? '',
+        $purch_row['gst'] ?? '',
+        sprintf('%0.2f', $transferred_gst_amt),
+        sprintf('%0.2f', $transferred_taxable),
+        sprintf('%0.2f', $transferred_amt),
         $now,
         $now
     );
 
-    $res = $db->insert($query, $params, $fields);
-    if ($res) {
-        // Deduct stock quantity from tbl_purchase
-        $new_qty = $current_qty - $stock_qty;
-        $pid = (int)($purch_row['id'] ?? 0);
+    $si_res = $db->insert($store_items_sql, $si_params, $si_fields);
 
-        if ($pid > 0) {
-            $pp = (float)($purch_row['purchase_price'] ?? 0);
-            $gst_per = (float)($purch_row['gst'] ?? 0);
+    // Track transferred_qty on source purchase row without altering its main qty
+    $srcPid = (int)($purch_row['id'] ?? 0);
+    if ($srcPid > 0 && ($new_purchase_id || $si_res)) {
+        $db->query("UPDATE tbl_purchase SET transferred_qty = transferred_qty + $stock_qty, updated_date = '$now' WHERE id = $srcPid");
 
-            if ($pp > 0) {
-                $new_net = $pp * $new_qty;
-                if (($purch_row['gst_type'] ?? '') == 'Inclusive' && $gst_per > 0) {
-                    $new_gst_amount = round(($new_net * $gst_per) / (100 + $gst_per), 2);
-                    $new_amount = round($new_net, 2);
-                    $new_taxable = round($new_amount - $new_gst_amount, 2);
-                } else if (($purch_row['gst_type'] ?? '') == 'Exclusive' && $gst_per > 0) {
-                    $new_gst_amount = round(($new_net * $gst_per) / 100, 2);
-                    $new_taxable = round($new_net, 2);
-                    $new_amount = round($new_taxable + $new_gst_amount, 2);
-                } else {
-                    $new_gst_amount = 0;
-                    $new_taxable = round($new_net, 2);
-                    $new_amount = round($new_net, 2);
-                }
+        // Record TRANSFER_OUT from source and TRANSFER_IN to destination in tbl_stock_ledger
+        record_stock_ledger($conn, [
+            'purchase_id'    => $srcPid,
+            'barcode_number' => $purch_row['barcode_number'] ?? '',
+            'item_name'      => $purch_row['item_name'] ?? '',
+            's_code'         => $purch_row['s_code'] ?? '',
+            'store_name'     => $source_transfer_by,
+            'action_type'    => 'TRANSFER_OUT',
+            'reference_no'   => $purch_row['bill_number'] ?? '',
+            'old_qty'        => $current_qty,
+            'change_qty'     => -$stock_qty,
+            'new_qty'        => $current_qty - $stock_qty,
+            'remarks'        => "Transferred $stock_qty qty to $store_name ($target_s_code)",
+        ]);
+        record_stock_ledger($conn, [
+            'purchase_id'    => $new_purchase_id ?: $srcPid,
+            'barcode_number' => $purch_row['barcode_number'] ?? '',
+            'item_name'      => $purch_row['item_name'] ?? '',
+            's_code'         => $target_s_code,
+            'store_name'     => $store_name,
+            'action_type'    => 'TRANSFER_IN',
+            'reference_no'   => $purch_row['bill_number'] ?? '',
+            'old_qty'        => 0,
+            'change_qty'     => $stock_qty,
+            'new_qty'        => $stock_qty,
+            'remarks'        => "Received $stock_qty qty from $source_transfer_by",
+        ]);
+    }
 
-                $db->query("UPDATE tbl_purchase SET qty = '$new_qty', gst_amount = '$new_gst_amount', taxable_amount = '$new_taxable', amount = '$new_amount', updated_date = '$now' WHERE id = $pid");
-            } else {
-                $db->query("UPDATE tbl_purchase SET qty = '$new_qty', updated_date = '$now' WHERE id = $pid");
-            }
-        }
-
-        echo json_encode(['status' => true, 'message' => "Stock ($stock_qty qty) transferred successfully to $store_name! Remaining purchase qty: $new_qty"]);
+    if ($new_purchase_id || $si_res) {
+        $remaining_avail = $current_qty - $stock_qty;
+        echo json_encode([
+            'status' => true,
+            'message' => "Stock ($stock_qty qty) transferred successfully to $store_name! Remaining available qty: $remaining_avail (Original purchase qty preserved: $orig_qty)."
+        ]);
     } else {
-        echo json_encode(['status' => false, 'message' => 'Failed to process stock transfer']);
+        echo json_encode([
+            'status' => false,
+            'message' => 'Failed to process stock transfer'
+        ]);
     }
     exit;
 } else if ($function == 'process_return_store_item') {

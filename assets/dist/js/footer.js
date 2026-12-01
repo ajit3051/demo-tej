@@ -35,4 +35,13 @@ $(function () {
         });
     });
 
+    // Auto redirect to login on 401 Unauthorized / session expiration
+    $(document).ajaxError(function (event, jqXHR) {
+        if (jqXHR.status === 401) {
+            var res = jqXHR.responseJSON;
+            var redirectUrl = (res && res.redirect) ? res.redirect : 'index';
+            window.location.replace(redirectUrl);
+        }
+    });
+
 });

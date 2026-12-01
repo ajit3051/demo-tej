@@ -110,7 +110,10 @@ if(isset($_GET['delete_id']))
                                        <th class="text-center-align">Image</th>
                                        <th>Store Code</th>
                                        <th>Store Name</th>
-                                       <th>Company Name</th>
+                                       <th>Warehouse</th>
+                                       <th>Mobile</th>
+                                       <th>GST No</th>
+                                       <th>Bill Type</th>
                                        <th>Location Name</th>
                                     </tr>
                                  </thead>
@@ -119,13 +122,15 @@ if(isset($_GET['delete_id']))
                                        $init_page = 1;
                                        $init_perpage = isset($_SESSION["_RECORDPERPAGE_"]) && $_SESSION["_RECORDPERPAGE_"] ? (int)$_SESSION["_RECORDPERPAGE_"] : 20;
                                        $init_offset = ($init_page - 1) * $init_perpage;
-                                       $query = mysqli_query($conn, "SELECT * FROM tbl_store_master ORDER BY id DESC LIMIT $init_offset, $init_perpage"); 
+                                       $query = mysqli_query($conn, "SELECT s.*, w.warehouse_name FROM tbl_store_master s LEFT JOIN tbl_warehouse_master w ON s.warehouse_code = w.warehouse_code ORDER BY s.id DESC LIMIT $init_offset, $init_perpage"); 
                                        $countQuery = mysqli_query($conn, "SELECT COUNT(*) as total FROM tbl_store_master");
                                        $countRow = mysqli_fetch_assoc($countQuery);
                                        $totalRecords = $countRow['total'] ?? 0;
                                        $store_list = array();
-                                       while ($s = mysqli_fetch_array($query)) {
-                                          $store_list[] = $s;
+                                       if ($query) {
+                                          while ($s = mysqli_fetch_array($query)) {
+                                             $store_list[] = $s;
+                                          }
                                        }
                                        $i = $init_offset + 1;
                                        foreach ($store_list as $user) {
@@ -161,7 +166,10 @@ if(isset($_GET['delete_id']))
                                        </td>
                                        <td class="td-middle"><code><?php echo htmlspecialchars($user['store_code'] ?? ''); ?></code></td>
                                        <td class="td-middle-bold"><?php echo htmlspecialchars(substr($user['store_name'] ?? '', 0, 50)); ?></td>
-                                       <td class="td-middle"><?php echo htmlspecialchars(substr($user['company_name'] ?? '', 0, 50)); ?></td>
+                                       <td class="td-middle"><?php echo !empty($user['warehouse_name']) ? htmlspecialchars($user['warehouse_name']) : (!empty($user['warehouse_code']) ? htmlspecialchars($user['warehouse_code']) : '-'); ?></td>
+                                       <td class="td-middle"><?php echo htmlspecialchars($user['mobile'] ?? '-'); ?></td>
+                                       <td class="td-middle"><?php echo htmlspecialchars($user['gst_no'] ?? '-'); ?></td>
+                                       <td class="td-middle"><?php echo !empty($user['bill_type']) ? '<span class="label label-info badge-status-sm">' . htmlspecialchars($user['bill_type']) . '</span>' : '-'; ?></td>
                                        <td class="td-middle"><?php echo htmlspecialchars(substr($user['location_name'] ?? '', 0, 50)); ?></td>
                                     </tr>
                                     <?php } ?>
@@ -195,15 +203,47 @@ if(isset($_GET['delete_id']))
                                                 </tr>
                                                 <tr>
                                                    <th>Store Name</th>
-                                                   <td><?php echo htmlspecialchars($user['store_name'] ?? ''); ?></td>
+                                                   <td><strong><?php echo htmlspecialchars($user['store_name'] ?? ''); ?></strong></td>
                                                 </tr>
                                                 <tr>
-                                                   <th>Company Name</th>
-                                                   <td><?php echo htmlspecialchars($user['company_name'] ?? ''); ?></td>
+                                                   <th>Warehouse</th>
+                                                   <td><?php echo !empty($user['warehouse_name']) ? htmlspecialchars($user['warehouse_name']) . ' (' . htmlspecialchars($user['warehouse_code']) . ')' : (!empty($user['warehouse_code']) ? htmlspecialchars($user['warehouse_code']) : '-'); ?></td>
                                                 </tr>
                                                 <tr>
                                                    <th>Location Name</th>
                                                    <td><?php echo htmlspecialchars($user['location_name'] ?? ''); ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Mobile</th>
+                                                   <td><?php echo htmlspecialchars($user['mobile'] ?? '-'); ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Email</th>
+                                                   <td><?php echo htmlspecialchars($user['email'] ?? '-'); ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>GST No</th>
+                                                   <td><?php echo htmlspecialchars($user['gst_no'] ?? '-'); ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Website Link</th>
+                                                   <td><?php echo !empty($user['website_link']) ? '<a href="' . htmlspecialchars($user['website_link']) . '" target="_blank">' . htmlspecialchars($user['website_link']) . '</a>' : '-'; ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Bill Type</th>
+                                                   <td><?php echo !empty($user['bill_type']) ? '<span class="label label-info badge-status-sm">' . htmlspecialchars($user['bill_type']) . '</span>' : '-'; ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Address</th>
+                                                   <td><?php echo nl2br(htmlspecialchars($user['address'] ?? '-')); ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Terms and Conditions</th>
+                                                   <td><?php echo nl2br(htmlspecialchars($user['terms_conditions'] ?? '-')); ?></td>
+                                                </tr>
+                                                <tr>
+                                                   <th>Footer Text on Invoice</th>
+                                                   <td><?php echo nl2br(htmlspecialchars($user['footer_text'] ?? '-')); ?></td>
                                                 </tr>
                                                 <tr>
                                                    <th>Status</th>

@@ -30,6 +30,32 @@ if ($exportType) {
 
 $query = "SELECT $columns FROM tbl_purchase WHERE id > 0";
 
+$ctx = get_current_store_context();
+$filter_store = trim((string)($_REQUEST['filter_store'] ?? $_REQUEST['store_name'] ?? ''));
+
+if ($filter_store !== '') {
+   if (!empty($ctx['is_store'])) {
+      $filter_store = !empty($ctx['store_code']) ? $ctx['store_code'] : $ctx['store_name'];
+   } elseif (!empty($ctx['is_warehouse'])) {
+      $validOptions = array_merge([$ctx['warehouse_code'], $ctx['warehouse_name']], $ctx['store_codes'] ?? [], $ctx['store_names'] ?? []);
+      if (!in_array($filter_store, $validOptions, true)) {
+         $filter_store = '';
+      }
+   }
+}
+
+if ($filter_store !== '') {
+   $query .= " AND (s_code = ? OR store_name = ?)";
+   $params .= 'ss';
+   $fields[] = $filter_store;
+   $fields[] = $filter_store;
+} else {
+   $storeFilter = build_store_filter_sql('tbl_purchase', '', $params, $fields, $ctx);
+   if (!empty($storeFilter)) {
+      $query .= " AND " . $storeFilter;
+   }
+}
+
 if ($formId == 'latestsearchForm') {
    $query .= " AND DATE(COALESCE(created_date, purchage_date)) = ?";
    $params .= 's';

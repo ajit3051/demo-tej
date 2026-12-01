@@ -66,19 +66,60 @@ error_reporting(E_ALL);
    $status                  = $_POST['status'] ?? 'success';
 
    // Additional Data sidebar fields (store-specific details)
-   $s_code                  = $_POST['sidebar_s_code'] ?? '';
-   $store_name              = $_POST['sidebar_store_name'] ?? '';
-   $location                = $_POST['sidebar_location'] ?? '';
+   $s_code                  = !empty($_POST['sidebar_s_code']) ? $_POST['sidebar_s_code'] : (!empty($_POST['s_code']) ? $_POST['s_code'] : '');
+   $store_name              = !empty($_POST['sidebar_store_name']) ? $_POST['sidebar_store_name'] : (!empty($_POST['store_name']) ? $_POST['store_name'] : '');
+   $location                = !empty($_POST['sidebar_location']) ? $_POST['sidebar_location'] : (!empty($_POST['location']) ? $_POST['location'] : '');
 
-   if (empty($store_name) && !empty($_SESSION['active_store']) && $_SESSION['active_store'] !== 'ALL') {
-       $store_name = $_SESSION['active_store'];
+   $ctx = get_current_store_context();
+   if (!empty($ctx['is_store'])) {
+       // Store user is strictly restricted to their own store
+       $s_code = $ctx['store_code'];
+       $store_name = $ctx['store_name'];
+   } elseif (!empty($ctx['is_warehouse'])) {
+       // Warehouse user can manage own warehouse or stores under this warehouse
+       $validCodes = array_merge([$ctx['warehouse_code']], $ctx['store_codes'] ?? []);
+       if (empty($s_code) || !in_array($s_code, $validCodes, true)) {
+           if (!empty($ctx['store_code']) && in_array($ctx['store_code'], $validCodes, true)) {
+               $s_code = $ctx['store_code'];
+               $store_name = $ctx['store_name'];
+           } else {
+               $s_code = $ctx['warehouse_code'];
+               $store_name = $ctx['warehouse_name'] ?: $ctx['warehouse_code'];
+           }
+       }
+   } else {
+       // Admin
+       if (empty($store_name)) {
+           if (!empty($ctx['store_name'])) {
+               $store_name = $ctx['store_name'];
+           } elseif (!empty($ctx['is_warehouse'])) {
+               $store_name = $ctx['warehouse_name'] ?: $ctx['warehouse_code'];
+           } elseif (!empty($_SESSION['active_store']) && $_SESSION['active_store'] !== 'ALL') {
+               $store_name = $_SESSION['active_store'];
+           }
+       }
+       if (empty($s_code)) {
+           if (!empty($ctx['store_code'])) {
+               $s_code = $ctx['store_code'];
+           } elseif (!empty($ctx['is_warehouse'])) {
+               $s_code = $ctx['warehouse_code'];
+           }
+       }
    }
-   if (empty($location) && !empty($store_name)) {
-       $locQuery = $db->select("SELECT location_name, store_code FROM tbl_store_master WHERE store_name = ? LIMIT 1", 's', array($store_name));
+   if (empty($location) && (!empty($store_name) || !empty($s_code))) {
+       $locQuery = $db->select("SELECT location_name, store_code FROM tbl_store_master WHERE store_name = ? OR store_code = ? LIMIT 1", 'ss', array($store_name, $s_code));
        if ($locQuery && $locRow = $locQuery->fetch_assoc()) {
            $location = $locRow['location_name'] ?? '';
            if (empty($s_code)) {
                $s_code = $locRow['store_code'] ?? '';
+           }
+       } else {
+           $whLocQuery = $db->select("SELECT location_name, warehouse_code FROM tbl_warehouse_master WHERE warehouse_name = ? OR warehouse_code = ? LIMIT 1", 'ss', array($store_name, $s_code));
+           if ($whLocQuery && $whLocRow = $whLocQuery->fetch_assoc()) {
+               $location = $whLocRow['location_name'] ?? '';
+               if (empty($s_code)) {
+                   $s_code = $whLocRow['warehouse_code'] ?? '';
+               }
            }
        }
    }
@@ -137,6 +178,24 @@ error_reporting(E_ALL);
 
          if (!$result) {
             $allSuccess = false;
+         } else {
+            $billedQtyInt = (int)$cur_qty;
+            if ($billedQtyInt > 0 && !empty($barcode)) {
+               adjust_purchase_billed_qty($conn, $barcode, $billedQtyInt, $s_code, $store_name);
+               record_stock_ledger($conn, [
+                  'purchase_id'    => null,
+                  'barcode_number' => $barcode,
+                  'item_name'      => $item_name[$k] ?? '',
+                  's_code'         => $s_code,
+                  'store_name'     => $store_name,
+                  'action_type'    => 'SALE_OUT',
+                  'reference_no'   => $bill_number,
+                  'old_qty'        => (int)$cur_stock_qty,
+                  'change_qty'     => -$billedQtyInt,
+                  'new_qty'        => max(0, (int)$cur_stock_qty - $billedQtyInt),
+                  'remarks'        => "Billed $billedQtyInt qty on Bill $bill_number",
+               ]);
+            }
          }
       }
 
@@ -185,21 +244,82 @@ error_reporting(E_ALL);
          $isExist = (!empty($item_id[$k])) ? $item_id[$k] : null;
 
          if ($isExist) {
+            $oldBillQty = 0;
+            $oldBillStmt = $db->select("SELECT CAST(qty AS SIGNED) AS qty FROM tbl_bill WHERE id=? LIMIT 1", 'i', $isExist);
+            if ($oldBillStmt && $oldBillStmt->num_rows() > 0) {
+               $oldBillRow = $oldBillStmt->fetch_assoc();
+               $oldBillQty = (int)($oldBillRow['qty'] ?? 0);
+            }
+
             $result = $db->update(
                "UPDATE tbl_bill SET purchage_date=?, created_date=?, gst_type=?, under_gst=?, bill_type=?, item_name=?, barcode_number=?, article_no=?, item_type=?, category=?, brand=?, color=?, size=?, stock_qty=?, qty=?, balance_qty=?, mou_name=?, rate=?, purchase_price=?, percent_discount=?, discount_amt=?, net_price=?, gst=?, cgst=?, sgst=?, gst_amount=?, taxable_amount=?, amount=?, packing_amount=?, delivery_amount=?, other_amount=?, labour_amount=?, percent_total_discount=?, discount_total_amount=?, remarks=?, status=?, s_code=?, store_name=?, location=?, ac_code=?, account_name=?, mobile_number=?, pay_mode=?, pay_cash=?, pay_upi=?, pay_card=?, pay_credit=?, updated_date=? WHERE id=?",
                str_repeat('s', 48) . 'i',
                $purchage_date, $created_date, $gst_type, $under_gst, $bill_type, $item_name[$k], $barcode, $cur_article, $item_type[$k], $category[$k], $brand[$k], $color[$k], $size[$k], $cur_stock_qty, $cur_qty, $cur_balance_qty, $mou_name[$k], $cur_rate, $cur_purchase_price, $cur_percent_discount, $cur_discount_amt, $cur_net_price, $cur_gst, $cgst, $sgst, $cur_gst_amount, $cur_taxable_amount, $cur_amount, $packing_amount, $delivery_amount, $other_amount, $labour_amount, $percent_total_discount, $discount_total_amount, $remarks, $status, $s_code, $store_name, $location, $popup_ac_code, $popup_account_name, $popup_mobile_number, $popup_pay_mode, $popup_pay_cash, $popup_pay_upi, $popup_pay_card, $popup_pay_credit, $current_date, $item_id[$k]
             );
+
+            $newBillQty = (int)$cur_qty;
+            $billDelta = $newBillQty - $oldBillQty;
+            if ($result && $billDelta !== 0 && !empty($barcode)) {
+               adjust_purchase_billed_qty($conn, $barcode, $billDelta, $s_code, $store_name);
+               record_stock_ledger($conn, [
+                  'purchase_id'    => null,
+                  'barcode_number' => $barcode,
+                  'item_name'      => $item_name[$k] ?? '',
+                  's_code'         => $s_code,
+                  'store_name'     => $store_name,
+                  'action_type'    => 'SALE_EDIT',
+                  'reference_no'   => $bill_number ?: $bill_no,
+                  'old_qty'        => $oldBillQty,
+                  'change_qty'     => -$billDelta,
+                  'new_qty'        => $newBillQty,
+                  'remarks'        => "Bill qty updated from $oldBillQty to $newBillQty",
+               ]);
+            }
          } else {
             $result = $db->insert(
                'INSERT INTO tbl_bill (purchage_date, bill_number, gst_type, under_gst, bill_type, item_name, barcode_number, article_no, item_type, category, brand, color, size, stock_qty, qty, balance_qty, mou_name, rate, purchase_price, percent_discount, discount_amt, net_price, gst, cgst, sgst, gst_amount, taxable_amount, amount, packing_amount, delivery_amount, other_amount, labour_amount, percent_total_discount, discount_total_amount, remarks, status, s_code, store_name, location, ac_code, account_name, mobile_number, pay_mode, pay_cash, pay_upi, pay_card, pay_credit, created_date, updated_date) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                'sssssssssssssssssssssssssssssssssssssssssssssssss',
                $purchage_date, $bill_number, $gst_type, $under_gst, $bill_type, $item_name[$k], $barcode, $cur_article, $item_type[$k], $category[$k], $brand[$k], $color[$k], $size[$k], $cur_stock_qty, $cur_qty, $cur_balance_qty, $mou_name[$k], $cur_rate, $cur_purchase_price, $cur_percent_discount, $cur_discount_amt, $cur_net_price, $cur_gst, $cgst, $sgst, $cur_gst_amount, $cur_taxable_amount, $cur_amount, $packing_amount, $delivery_amount, $other_amount, $labour_amount, $percent_total_discount, $discount_total_amount, $remarks, $status, $s_code, $store_name, $location, $popup_ac_code, $popup_account_name, $popup_mobile_number, $popup_pay_mode, $popup_pay_cash, $popup_pay_upi, $popup_pay_card, $popup_pay_credit, $created_date, $current_date
             );
+            $newBillQty = (int)$cur_qty;
+            if ($result && $newBillQty > 0 && !empty($barcode)) {
+               adjust_purchase_billed_qty($conn, $barcode, $newBillQty, $s_code, $store_name);
+               record_stock_ledger($conn, [
+                  'purchase_id'    => null,
+                  'barcode_number' => $barcode,
+                  'item_name'      => $item_name[$k] ?? '',
+                  's_code'         => $s_code,
+                  'store_name'     => $store_name,
+                  'action_type'    => 'SALE_OUT',
+                  'reference_no'   => $bill_number ?: $bill_no,
+                  'old_qty'        => (int)$cur_stock_qty,
+                  'change_qty'     => -$newBillQty,
+                  'new_qty'        => max(0, (int)$cur_stock_qty - $newBillQty),
+                  'remarks'        => "Added $newBillQty qty during bill update",
+               ]);
+            }
          }
 
          if (!$result) {
             $allSuccess = false;
+         } else {
+            $billedQtyInt = (int)$cur_qty;
+            if ($billedQtyInt > 0 && !empty($barcode)) {
+               adjust_purchase_billed_qty($conn, $barcode, $billedQtyInt, $s_code, $store_name);
+               record_stock_ledger($conn, [
+                  'purchase_id'    => null,
+                  'barcode_number' => $barcode,
+                  'item_name'      => $item_name[$k] ?? '',
+                  's_code'         => $s_code,
+                  'store_name'     => $store_name,
+                  'action_type'    => 'SALE_OUT',
+                  'reference_no'   => $bill_number,
+                  'old_qty'        => (int)$cur_stock_qty,
+                  'change_qty'     => -$billedQtyInt,
+                  'new_qty'        => max(0, (int)$cur_stock_qty - $billedQtyInt),
+                  'remarks'        => "Billed $billedQtyInt qty on Bill $bill_number",
+               ]);
+            }
          }
       }
 
@@ -226,10 +346,32 @@ error_reporting(E_ALL);
       $id = $_POST['id'];
    
       if ($id) {
-   
+         $delBillStmt = $db->select("SELECT bill_number, barcode_number, item_name, s_code, store_name, CAST(qty AS SIGNED) AS qty FROM tbl_bill WHERE id=? LIMIT 1", 'i', $id);
+         $delBillRow = ($delBillStmt && $delBillStmt->num_rows() > 0) ? $delBillStmt->fetch_assoc() : null;
+
          $res = $db->delete("DELETE FROM tbl_bill WHERE id=?", 'i', $id);
-   
+
          if ($res) {
+            if ($delBillRow) {
+               $delQty = (int)($delBillRow['qty'] ?? 0);
+               $delBc  = $delBillRow['barcode_number'] ?? '';
+               if ($delQty > 0 && $delBc !== '') {
+                  adjust_purchase_billed_qty($conn, $delBc, -$delQty, $delBillRow['s_code'] ?? '', $delBillRow['store_name'] ?? '');
+                  record_stock_ledger($conn, [
+                     'purchase_id'    => null,
+                     'barcode_number' => $delBc,
+                     'item_name'      => $delBillRow['item_name'] ?? '',
+                     's_code'         => $delBillRow['s_code'] ?? '',
+                     'store_name'     => $delBillRow['store_name'] ?? '',
+                     'action_type'    => 'SALE_DELETE',
+                     'reference_no'   => $delBillRow['bill_number'] ?? '',
+                     'old_qty'        => $delQty,
+                     'change_qty'     => $delQty,
+                     'new_qty'        => 0,
+                     'remarks'        => 'Bill item deleted; stock restored',
+                  ]);
+               }
+            }
             $msg = 'Record deleted successfully';
             $code = '';
          } else {
@@ -282,6 +424,28 @@ error_reporting(E_ALL);
       }
    }
    
+   if (empty($bill_no)) {
+       $storeContext = get_current_store_context();
+       if (!empty($storeContext['store_name'])) {
+           $store_name = $storeContext['store_name'];
+           $s_code = $storeContext['store_code'];
+           if (empty($location) && (!empty($s_code) || !empty($store_name))) {
+               $stlq = $db->select("SELECT location_name FROM tbl_store_master WHERE store_code = ? OR store_name = ? LIMIT 1", 'ss', array($s_code, $store_name));
+               if ($stlq && $stlr = $stlq->fetch_assoc()) {
+                   $location = $stlr['location_name'] ?? '';
+               }
+           }
+       } elseif (!empty($storeContext['is_warehouse'])) {
+           $store_name = $storeContext['warehouse_name'] ?: $storeContext['warehouse_code'];
+           $s_code = $storeContext['warehouse_code'];
+           if (empty($location) && !empty($s_code)) {
+               $whlq = $db->select("SELECT location_name FROM tbl_warehouse_master WHERE warehouse_code = ? OR warehouse_name = ? LIMIT 1", 'ss', array($s_code, $store_name));
+               if ($whlq && $whlr = $whlq->fetch_assoc()) {
+                   $location = $whlr['location_name'] ?? '';
+               }
+           }
+       }
+   }
    ?>
 
    <?php

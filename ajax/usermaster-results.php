@@ -14,20 +14,25 @@ $exportType = isset($_REQUEST['export']) ? $_REQUEST['export'] : '';
 $params = '';
 $fields = array();
 
-$query = "SELECT u.*, s.store_name 
+$query = "SELECT u.*, s.store_name, w.warehouse_name 
           FROM tbl_user_master u 
           LEFT JOIN tbl_store_master s ON u.store_code = s.store_code 
+          LEFT JOIN tbl_warehouse_master w ON u.warehouse_code = w.warehouse_code 
           WHERE u.id > 0";
 
 if ($searchKey !== '') {
    $query .= " AND (u.user_code LIKE CONCAT('%', ?, '%') 
                OR u.user_name LIKE CONCAT('%', ?, '%') 
                OR u.mobile_no LIKE CONCAT('%', ?, '%') 
+               OR u.warehouse_code LIKE CONCAT('%', ?, '%') 
+               OR w.warehouse_name LIKE CONCAT('%', ?, '%') 
                OR u.store_code LIKE CONCAT('%', ?, '%') 
                OR s.store_name LIKE CONCAT('%', ?, '%') 
                OR u.location LIKE CONCAT('%', ?, '%') 
                OR u.user_type LIKE CONCAT('%', ?, '%'))";
-   $params .= 'sssssss';
+   $params .= 'sssssssss';
+   $fields[] = $searchKey;
+   $fields[] = $searchKey;
    $fields[] = $searchKey;
    $fields[] = $searchKey;
    $fields[] = $searchKey;
@@ -88,6 +93,15 @@ if ($totalRecordsWithLimit > 0) {
       $createdDate = !empty($user['created_date']) ? (dateformat($user['created_date'], 1) ?: '-') : '-';
       $updatedDate = !empty($user['updated_date']) ? (dateformat($user['updated_date'], 1) ?: '-') : '-';
 
+      $roleLabelClass = 'label-info';
+      if (($user['user_type'] ?? '') === 'Admin') {
+          $roleLabelClass = 'label-danger';
+      } elseif (($user['user_type'] ?? '') === 'Warehouse') {
+          $roleLabelClass = 'label-warning';
+      } elseif (($user['user_type'] ?? '') === 'Store') {
+          $roleLabelClass = 'label-success';
+      }
+
       // Table Row
       $html .= '<tr>
          <td class="td-center-middle">' . $i++ . '</td>
@@ -107,9 +121,10 @@ if ($totalRecordsWithLimit > 0) {
          <td class="td-middle"><code>' . htmlspecialchars($user['user_code'] ?? '') . '</code></td>
          <td class="td-middle-bold">' . htmlspecialchars(substr($user['user_name'] ?? '', 0, 50)) . '</td>
          <td class="td-middle">' . htmlspecialchars(substr($user['mobile_no'] ?? '', 0, 50)) . '</td>
-         <td class="td-middle"><code>' . htmlspecialchars($user['store_code'] ?? '') . '</code>' . (!empty($user['store_name']) ? '<br><small class="text-muted">' . htmlspecialchars(substr($user['store_name'], 0, 50)) . '</small>' : '') . '</td>
+         <td class="td-middle"><code>' . htmlspecialchars($user['warehouse_code'] ?? '-') . '</code>' . (!empty($user['warehouse_name']) ? '<br><small class="text-muted">' . htmlspecialchars(substr($user['warehouse_name'], 0, 50)) . '</small>' : '') . '</td>
+         <td class="td-middle"><code>' . htmlspecialchars($user['store_code'] ?? '-') . '</code>' . (!empty($user['store_name']) ? '<br><small class="text-muted">' . htmlspecialchars(substr($user['store_name'], 0, 50)) . '</small>' : '') . '</td>
          <td class="td-middle">' . htmlspecialchars(substr($user['location'] ?? '', 0, 50)) . '</td>
-         <td class="td-middle"><span class="label label-info badge-info-sm">' . htmlspecialchars(substr($user['user_type'] ?? '', 0, 50)) . '</span></td>
+         <td class="td-middle"><span class="label ' . $roleLabelClass . ' badge-info-sm">' . htmlspecialchars(substr($user['user_type'] ?? '', 0, 50)) . '</span></td>
          <td class="td-middle-muted">' . $createdDate . '</td>
          <td class="td-middle-muted">' . $updatedDate . '</td>
          <td class="td-center-middle">' . $genderTxt . '</td>
@@ -130,7 +145,7 @@ if ($totalRecordsWithLimit > 0) {
                      <div class="col-xs-12 text-center mb-15">
                         ' . $modalPictureHtml . '
                         <h4 class="modal-user-name">' . htmlspecialchars($user['user_name'] ?? '') . '</h4>
-                        <span class="label label-info">' . htmlspecialchars($user['user_type'] ?? '') . '</span>
+                        <span class="label ' . $roleLabelClass . '">' . htmlspecialchars($user['user_type'] ?? '') . '</span>
                      </div>
                   </div>
                   <table class="table table-bordered table-striped mb-0">
@@ -144,12 +159,20 @@ if ($totalRecordsWithLimit > 0) {
                            <td>' . htmlspecialchars($user['mobile_no'] ?? '') . '</td>
                         </tr>
                         <tr>
+                           <th>Warehouse Code</th>
+                           <td><code>' . htmlspecialchars($user['warehouse_code'] ?? '-') . '</code></td>
+                        </tr>
+                        <tr>
+                           <th>Warehouse Name</th>
+                           <td>' . htmlspecialchars($user['warehouse_name'] ?? '-') . '</td>
+                        </tr>
+                        <tr>
                            <th>Store Code</th>
-                           <td><code>' . htmlspecialchars($user['store_code'] ?? '') . '</code></td>
+                           <td><code>' . htmlspecialchars($user['store_code'] ?? '-') . '</code></td>
                         </tr>
                         <tr>
                            <th>Store Name</th>
-                           <td>' . htmlspecialchars($user['store_name'] ?? '') . '</td>
+                           <td>' . htmlspecialchars($user['store_name'] ?? '-') . '</td>
                         </tr>
                         <tr>
                            <th>Location</th>

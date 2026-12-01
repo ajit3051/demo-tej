@@ -43,6 +43,29 @@
    $picture                = '';
    $barcode_number         = '';
    $article_no             = '';
+
+   $storeContext = get_current_store_context();
+   if (empty($store_name)) {
+       if (!empty($storeContext['store_name'])) {
+           $store_name = $storeContext['store_name'];
+           $s_code = $storeContext['store_code'];
+           if (empty($location) && (!empty($s_code) || !empty($store_name))) {
+               $stlq = $db->select("SELECT location_name FROM tbl_store_master WHERE store_code = ? OR store_name = ? LIMIT 1", 'ss', array($s_code, $store_name));
+               if ($stlq && $stlr = $stlq->fetch_assoc()) {
+                   $location = $stlr['location_name'] ?? '';
+               }
+           }
+       } elseif (!empty($storeContext['is_warehouse'])) {
+           $store_name = $storeContext['warehouse_name'] ?: $storeContext['warehouse_code'];
+           $s_code = $storeContext['warehouse_code'];
+           if (empty($location) && !empty($s_code)) {
+               $whlq = $db->select("SELECT location_name FROM tbl_warehouse_master WHERE warehouse_code = ? OR warehouse_name = ? LIMIT 1", 'ss', array($s_code, $store_name));
+               if ($whlq && $whlr = $whlq->fetch_assoc()) {
+                   $location = $whlr['location_name'] ?? '';
+               }
+           }
+       }
+   }
    $article_number         = '';
    $item_name              = '';
    $category               = '';
@@ -124,6 +147,58 @@
       $s_code                 = $_POST['s_code']                 ?? '';
       $store_name             = $_POST['store_name']             ?? '';
       $location               = $_POST['location']               ?? '';
+
+      $ctx = get_current_store_context();
+      if (!empty($ctx['is_store'])) {
+         // Store user is strictly restricted to their own store
+         $s_code = $ctx['store_code'];
+         $store_name = $ctx['store_name'];
+      } elseif (!empty($ctx['is_warehouse'])) {
+         // Warehouse user can manage own warehouse or stores under this warehouse
+         $validCodes = array_merge([$ctx['warehouse_code']], $ctx['store_codes'] ?? []);
+         if (empty($s_code) || !in_array($s_code, $validCodes, true)) {
+            if (!empty($ctx['store_code']) && in_array($ctx['store_code'], $validCodes, true)) {
+               $s_code = $ctx['store_code'];
+               $store_name = $ctx['store_name'];
+            } else {
+               $s_code = $ctx['warehouse_code'];
+               $store_name = $ctx['warehouse_name'] ?: $ctx['warehouse_code'];
+            }
+         }
+      } else {
+         // Admin
+         if (empty($store_name)) {
+            if (!empty($ctx['store_name'])) {
+               $store_name = $ctx['store_name'];
+            } elseif (!empty($ctx['is_warehouse'])) {
+               $store_name = $ctx['warehouse_name'] ?: $ctx['warehouse_code'];
+            }
+         }
+         if (empty($s_code)) {
+            if (!empty($ctx['store_code'])) {
+               $s_code = $ctx['store_code'];
+            } elseif (!empty($ctx['is_warehouse'])) {
+               $s_code = $ctx['warehouse_code'];
+            }
+         }
+      }
+      if (empty($location) && (!empty($store_name) || !empty($s_code))) {
+         $locQuery = $db->select("SELECT location_name, store_code FROM tbl_store_master WHERE store_name = ? OR store_code = ? LIMIT 1", 'ss', array($store_name, $s_code));
+         if ($locQuery && $locRow = $locQuery->fetch_assoc()) {
+            $location = $locRow['location_name'] ?? '';
+            if (empty($s_code)) {
+               $s_code = $locRow['store_code'] ?? '';
+            }
+         } else {
+            $whLocQuery = $db->select("SELECT location_name, warehouse_code FROM tbl_warehouse_master WHERE warehouse_name = ? OR warehouse_code = ? LIMIT 1", 'ss', array($store_name, $s_code));
+            if ($whLocQuery && $whLocRow = $whLocQuery->fetch_assoc()) {
+               $location = $whLocRow['location_name'] ?? '';
+               if (empty($s_code)) {
+                  $s_code = $whLocRow['warehouse_code'] ?? '';
+               }
+            }
+         }
+      }
    
       $current_date           = date("Y-m-d H:i:s");
    
@@ -198,6 +273,23 @@
                $created_date
             );
 
+            if ($insertid) {
+               $newAddedQty = (int)($qty[$k] ?? 1);
+               record_stock_ledger($conn, [
+                  'purchase_id'    => $insertid,
+                  'barcode_number' => $current_barcode,
+                  'item_name'      => $item_name[$k] ?? '',
+                  's_code'         => $s_code,
+                  'store_name'     => $store_name,
+                  'action_type'    => 'PURCHASE_ADD',
+                  'reference_no'   => $bill_number,
+                  'old_qty'        => 0,
+                  'change_qty'     => $newAddedQty,
+                  'new_qty'        => $newAddedQty,
+                  'remarks'        => 'Initial purchase entry',
+               ]);
+            }
+
             // Sync generated barcode to tbl_item_master if master barcode is blank
             if (!empty($current_barcode)) {
                $rowItemName = trim((string)($item_name[$k] ?? ''));
@@ -246,19 +338,23 @@
 
             if ($isExist) {
 
-               if ($current_barcode === '') {
-                  $chk = $db->select("SELECT barcode_number FROM tbl_purchase WHERE id=?", 'i', $isExist);
-                  $existing_bc = '';
-                  if ($chk && $chk->num_rows() > 0) {
-                     $existing_row = $chk->fetch_assoc();
-                     $existing_bc = trim((string)($existing_row['barcode_number'] ?? ''));
+               $old_qty_val = 0;
+               $old_row_stmt = $db->select("SELECT barcode_number, CAST(qty AS SIGNED) AS qty FROM tbl_purchase WHERE id=? LIMIT 1", 'i', $isExist);
+               if ($old_row_stmt && $old_row_stmt->num_rows() > 0) {
+                  $old_row_data = $old_row_stmt->fetch_assoc();
+                  $old_qty_val = (int)($old_row_data['qty'] ?? 0);
+                  if ($current_barcode === '') {
+                     $existing_bc = trim((string)($old_row_data['barcode_number'] ?? ''));
+                     if ($existing_bc !== '') {
+                        $current_barcode = $existing_bc;
+                     } else {
+                        $current_barcode = generateAutoBarcode($db, $generated_barcodes);
+                        $generated_barcodes[] = $current_barcode;
+                     }
                   }
-                  if ($existing_bc !== '') {
-                     $current_barcode = $existing_bc;
-                  } else {
-                     $current_barcode = generateAutoBarcode($db, $generated_barcodes);
-                     $generated_barcodes[] = $current_barcode;
-                  }
+               } elseif ($current_barcode === '') {
+                  $current_barcode = generateAutoBarcode($db, $generated_barcodes);
+                  $generated_barcodes[] = $current_barcode;
                }
    
                $insertid = $db->update(
@@ -293,6 +389,23 @@
                   $current_date,
                   $item_id[$k]
                   );
+
+               $new_qty_val = (int)($qty[$k] ?? 1);
+               if ($insertid && $old_qty_val !== $new_qty_val) {
+                  record_stock_ledger($conn, [
+                     'purchase_id'    => (int)$item_id[$k],
+                     'barcode_number' => $current_barcode,
+                     'item_name'      => $item_name[$k] ?? '',
+                     's_code'         => $s_code,
+                     'store_name'     => $store_name,
+                     'action_type'    => 'PURCHASE_EDIT',
+                     'reference_no'   => $bill_number ?: $bill_no,
+                     'old_qty'        => $old_qty_val,
+                     'change_qty'     => $new_qty_val - $old_qty_val,
+                     'new_qty'        => $new_qty_val,
+                     'remarks'        => "Purchase qty updated from $old_qty_val to $new_qty_val",
+                  ]);
+               }
             } else {
    
                if ($current_barcode === '') {
@@ -344,6 +457,23 @@
                   $net_price[$k] ?? '0', $gst[$k] ?? '0', $cgst, $sgst, $gst_amount[$k] ?? '0', $taxable_amount[$k] ?? '0', $amount[$k] ?? '0',
                   $created_date
                );
+
+               if ($insertid) {
+                  $newAddedQty = (int)($qty[$k] ?? 1);
+                  record_stock_ledger($conn, [
+                     'purchase_id'    => $insertid,
+                     'barcode_number' => $current_barcode,
+                     'item_name'      => $item_name[$k] ?? '',
+                     's_code'         => $s_code,
+                     'store_name'     => $store_name,
+                     'action_type'    => 'PURCHASE_ADD',
+                     'reference_no'   => $bill_number ?: $bill_no,
+                     'old_qty'        => 0,
+                     'change_qty'     => $newAddedQty,
+                     'new_qty'        => $newAddedQty,
+                     'remarks'        => 'Added row during purchase update',
+                  ]);
+               }
             }
 
             // Sync generated barcode to tbl_item_master if master barcode is blank
@@ -377,10 +507,28 @@
       $id = $_POST['id'];
    
       if ($id) {
-   
+         $del_stmt = $db->select("SELECT id, bill_number, barcode_number, item_name, s_code, store_name, CAST(qty AS SIGNED) AS qty FROM tbl_purchase WHERE id=? LIMIT 1", 'i', $id);
+         $del_row = ($del_stmt && $del_stmt->num_rows() > 0) ? $del_stmt->fetch_assoc() : null;
+
          $res = $db->delete("DELETE FROM tbl_purchase WHERE id=?", 'i', $id);
-   
+
          if ($res) {
+            if ($del_row) {
+               $delQty = (int)($del_row['qty'] ?? 0);
+               record_stock_ledger($conn, [
+                  'purchase_id'    => (int)$del_row['id'],
+                  'barcode_number' => $del_row['barcode_number'] ?? '',
+                  'item_name'      => $del_row['item_name'] ?? '',
+                  's_code'         => $del_row['s_code'] ?? '',
+                  'store_name'     => $del_row['store_name'] ?? '',
+                  'action_type'    => 'PURCHASE_DELETE',
+                  'reference_no'   => $del_row['bill_number'] ?? '',
+                  'old_qty'        => $delQty,
+                  'change_qty'     => -$delQty,
+                  'new_qty'        => 0,
+                  'remarks'        => 'Purchase item deleted',
+               ]);
+            }
             $msg = 'Record deleted successfully';
             $code = '';
          } else {
@@ -866,7 +1014,8 @@
                                  <input type="text"
                                     class="modern-input"
                                     name="s_code"
-                                    placeholder="Enter S.Code">
+                                    placeholder="Enter S.Code"
+                                    value="<?= htmlspecialchars($s_code) ?>">
                               </div>
                            </div>
                            <!-- Store name -->
@@ -878,7 +1027,8 @@
                                  <input type="text"
                                     class="modern-input"
                                     name="store_name"
-                                    placeholder="Enter Store Name">
+                                    placeholder="Enter Store Name"
+                                    value="<?= htmlspecialchars($store_name) ?>">
                               </div>
                            </div>
                            <!-- Location -->
@@ -890,7 +1040,8 @@
                                  <input type="text"
                                     class="modern-input"
                                     name="location"
-                                    placeholder="Enter Location">
+                                    placeholder="Enter Location"
+                                    value="<?= htmlspecialchars($location) ?>">
                               </div>
                            </div>
                         </div>

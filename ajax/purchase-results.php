@@ -42,18 +42,29 @@ if ($exportType) {
                MAX(status) as status";
 }
 
-$whereClause = "";
-if ($search !== '') {
-   $safeSearch = $db->real_escape_string($search);
-   $whereClause = " WHERE bill_number LIKE '%$safeSearch%' OR invoice_number LIKE '%$safeSearch%' OR account_name LIKE '%$safeSearch%' OR gst_type LIKE '%$safeSearch%' ";
+$query = "SELECT $columns FROM tbl_purchase WHERE id > 0";
+
+$ctx = get_current_store_context();
+$storeFilter = build_store_filter_sql('tbl_purchase', '', $params, $fields, $ctx);
+if (!empty($storeFilter)) {
+   $query .= " AND " . $storeFilter;
 }
 
-$query = "SELECT $columns FROM tbl_purchase $whereClause GROUP BY bill_number";
+if ($search !== '') {
+   $query .= " AND (bill_number LIKE CONCAT('%', ?, '%') OR invoice_number LIKE CONCAT('%', ?, '%') OR account_name LIKE CONCAT('%', ?, '%') OR gst_type LIKE CONCAT('%', ?, '%'))";
+   $params .= 'ssss';
+   $fields[] = $search;
+   $fields[] = $search;
+   $fields[] = $search;
+   $fields[] = $search;
+}
+
+$query .= " GROUP BY bill_number";
 
 if (empty($fields)) {
    $stmt = $db->select($query);
 } else {
-   $stmt = $db->select($query, $params, $param_fields);
+   $stmt = $db->select($query, $params, $fields);
 }
 
 if ($exportType == 'excel') {
@@ -75,7 +86,7 @@ $query .= " ORDER BY $sortField $sortOrder LIMIT $offSet,$recordsPerPage";
 if (empty($fields)) {
    $stmt = $db->select($query);
 } else {
-   $stmt = $db->select($query, $params, $param_fields);
+   $stmt = $db->select($query, $params, $fields);
 }
 
 $totalRecordsWithLimit = $stmt ? $stmt->num_rows() : 0;

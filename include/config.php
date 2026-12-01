@@ -18,6 +18,9 @@ if (!in_array($_SERVER['HTTP_HOST'] ?? '', $allowed_domains, TRUE)) {
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
+if (ob_get_level() === 0) {
+    ob_start();
+}
 
 ############ General ############################
 date_default_timezone_set("Asia/Kolkata");
@@ -118,3 +121,8 @@ function connect()
 
 $conn = connect();
 $db = $conn;
+
+check_session_authentication($conn);
+
+require_once(_BASEPATH . "include/store_permissions.php");
+handle_store_warehouse_switch($conn);

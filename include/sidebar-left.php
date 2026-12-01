@@ -378,7 +378,7 @@ require_once(__DIR__ . '/store_permissions.php');
             <span class="pull-right-container"></span>
          </a>
       </li>
-      <?php if (has_any_page_access(['fh_usermastercreation.php', 'fh_usermastercreation_list.php', 'fh_store_permission.php', 'fh_storemastercreation.php', 'fh_storemastercreation_list.php'])): ?>
+      <?php if (has_any_page_access(['fh_usermastercreation.php', 'fh_usermastercreation_list.php', 'fh_store_permission.php', 'fh_warehousemastercreation.php', 'fh_warehousemastercreation_list.php', 'fh_storemastercreation.php', 'fh_storemastercreation_list.php'])): ?>
       <li class="treeview">
          <a href="#">
             <i class="fa fa-users"></i><span>ERP Master Management</span>
@@ -409,6 +409,25 @@ require_once(__DIR__ . '/store_permissions.php');
             <?php if (has_store_page_access('fh_store_permission.php')): ?>
             <li>
                <a href="fh_store_permission.php"><i class="fa fa-key"></i><span>Store Permissions</span></a>
+            </li>
+            <?php endif; ?>
+
+            <?php if (has_any_page_access(['fh_warehousemastercreation.php', 'fh_warehousemastercreation_list.php'])): ?>
+            <li class="treeview">
+               <a href="#">
+                  <i class="fa fa-cubes"></i><span>Warehouse Master</span>
+                  <span class="pull-right-container">
+                     <i class="fa fa-angle-left pull-right"></i>
+                  </span>
+               </a>
+               <ul class="treeview-menu">
+                  <?php if (has_store_page_access('fh_warehousemastercreation.php')): ?>
+                  <li><a href="fh_warehousemastercreation.php">Warehouse Master Creation</a></li>
+                  <?php endif; ?>
+                  <?php if (has_store_page_access('fh_warehousemastercreation_list.php')): ?>
+                  <li><a href="fh_warehousemastercreation_list.php">Warehouse Master List</a></li>
+                  <?php endif; ?>
+               </ul>
             </li>
             <?php endif; ?>
 

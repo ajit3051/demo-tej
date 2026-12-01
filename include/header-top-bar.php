@@ -6,18 +6,48 @@ require_once(__DIR__ . '/store_permissions.php');
 $activeStoreData = get_active_store();
 $activeStoreName = $activeStoreData['store_name'];
 $isStoreAdmin    = $activeStoreData['is_admin'];
+$activeWhCode    = $activeStoreData['warehouse_code'] ?? '';
+$activeWhName    = $activeStoreData['warehouse_name'] ?? '';
+$isWhScope       = $activeStoreData['is_warehouse'] ?? false;
+$isGlobalScope   = $activeStoreData['is_global'] ?? false;
 
-$topbarStores = [];
-if ($isStoreAdmin) {
-    if (!isset($conn) || !($conn instanceof mysqli)) {
-        require_once(__DIR__ . '/config.php');
-        $conn = connect();
+$userRole = strtolower(trim((string)($_SESSION['user_type'] ?? $_SESSION['ROLE'] ?? '')));
+$userWhCode = trim((string)($_SESSION['warehouse_code'] ?? ''));
+$userStoreCode = trim((string)($_SESSION['store_code'] ?? ''));
+$isWhUser = in_array($userRole, ['warehouse', 'warehouse manager', 'warehouse user'], true) || (!empty($userWhCode) && empty($userStoreCode));
+$canSwitch = $isStoreAdmin || $isWhUser;
+
+if (!isset($conn) || !($conn instanceof mysqli)) {
+    require_once(__DIR__ . '/config.php');
+    $conn = connect();
+}
+
+$topbarWarehouses = [];
+$topbarStoresByWh = [];
+$topbarUnassignedStores = [];
+
+if ($canSwitch && isset($conn) && ($conn instanceof mysqli)) {
+    $whSql = "SELECT id, warehouse_code, warehouse_name FROM tbl_warehouse_master WHERE status = 'true' ORDER BY warehouse_name ASC";
+    if (!$isStoreAdmin && $isWhUser && !empty($userWhCode)) {
+        $whSql = "SELECT id, warehouse_code, warehouse_name FROM tbl_warehouse_master WHERE status = 'true' AND warehouse_code = '" . mysqli_real_escape_string($conn, $userWhCode) . "' ORDER BY warehouse_name ASC";
     }
-    if (isset($conn) && ($conn instanceof mysqli)) {
-        $tq = mysqli_query($conn, "SELECT id, store_name, location_name FROM tbl_store_master WHERE status = 'true' ORDER BY store_name ASC");
-        if ($tq) {
-            while ($tr = mysqli_fetch_assoc($tq)) {
-                $topbarStores[] = $tr;
+    $wq = mysqli_query($conn, $whSql);
+    if ($wq) {
+        while ($wr = mysqli_fetch_assoc($wq)) {
+            $topbarWarehouses[$wr['warehouse_code']] = $wr;
+            $topbarStoresByWh[$wr['warehouse_code']] = [];
+        }
+    }
+
+    $stSql = "SELECT id, store_code, store_name, location_name, warehouse_code FROM tbl_store_master WHERE status = 'true' ORDER BY store_name ASC";
+    $sq = mysqli_query($conn, $stSql);
+    if ($sq) {
+        while ($sr = mysqli_fetch_assoc($sq)) {
+            $wcode = trim((string)($sr['warehouse_code'] ?? ''));
+            if (!empty($wcode) && isset($topbarStoresByWh[$wcode])) {
+                $topbarStoresByWh[$wcode][] = $sr;
+            } elseif ($isStoreAdmin && empty($wcode)) {
+                $topbarUnassignedStores[] = $sr;
             }
         }
     }
@@ -231,37 +261,92 @@ body.sidebar-collapse .tej-top-navbar .logo .logo-mini {
 
       <div class="navbar-custom-menu">
          <ul class="nav navbar-nav" style="display: flex; align-items: center;">
-            <!-- Active Store Switcher / Badge -->
+            <!-- Active Warehouse / Store Switcher / Badge -->
             <li class="dropdown dropdown-store tej-profile-dropdown" style="margin-right: 8px;">
-               <a href="#" class="dropdown-toggle tej-profile-toggle" data-toggle="<?= $isStoreAdmin ? 'dropdown' : '' ?>" aria-expanded="false" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); border-radius: 20px; padding: 5px 14px; height: 36px; display: inline-flex; align-items: center; gap: 6px;">
-                  <i class="fa fa-building" style="font-size: 13px; color: #38bdf8;"></i>
+               <?php
+                  $badgeIcon = 'fa-building';
+                  $badgeColor = '#38bdf8';
+                  $badgeText = 'No Store';
+
+                  if ($isGlobalScope) {
+                     $badgeIcon = 'fa-globe';
+                     $badgeColor = '#38bdf8';
+                     $badgeText = 'All Stores (Global)';
+                  } elseif ($isWhScope) {
+                     $badgeIcon = 'fa-cubes';
+                     $badgeColor = '#f59e0b';
+                     $badgeText = 'WH: ' . ($activeWhName ?: $activeWhCode);
+                  } elseif (!empty($activeStoreName)) {
+                     $badgeIcon = 'fa-building';
+                     $badgeColor = '#10b981';
+                     $badgeText = 'Store: ' . $activeStoreName;
+                  }
+               ?>
+               <a href="#" class="dropdown-toggle tej-profile-toggle" data-toggle="<?= $canSwitch ? 'dropdown' : '' ?>" aria-expanded="false" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); border-radius: 20px; padding: 5px 14px; height: 36px; display: inline-flex; align-items: center; gap: 6px;">
+                  <i class="fa <?= $badgeIcon ?>" style="font-size: 13px; color: <?= $badgeColor ?>;"></i>
                   <span style="font-size: 12.5px; font-weight: 600; color: #f8fafc;">
-                     <?= htmlspecialchars($activeStoreName ?: 'No Store') ?>
+                     <?= htmlspecialchars($badgeText) ?>
                   </span>
-                  <?php if ($isStoreAdmin): ?>
+                  <?php if ($canSwitch): ?>
                      <i class="fa fa-angle-down" style="font-size: 11px; color: #94a3b8; margin-left: 2px;"></i>
                   <?php endif; ?>
                </a>
-               <?php if ($isStoreAdmin): ?>
-               <ul class="dropdown-menu tej-profile-menu dropdown-menu-right" style="min-width: 250px; max-height: 400px; overflow-y: auto;">
+               <?php if ($canSwitch): ?>
+               <ul class="dropdown-menu tej-profile-menu dropdown-menu-right" style="min-width: 290px; max-height: 430px; overflow-y: auto;">
                   <li class="tej-profile-menu-header">
-                     <div class="name" style="font-size: 11.5px; text-transform: uppercase; color: #94a3b8;"><i class="fa fa-exchange"></i> Switch Active Store</div>
+                     <div class="name" style="font-size: 11px; text-transform: uppercase; color: #94a3b8;"><i class="fa fa-exchange"></i> Switch Scope / Store</div>
                   </li>
+                  <?php if ($isStoreAdmin): ?>
                   <li>
-                     <a href="?switch_store=ALL" style="<?= ($activeStoreName === 'ALL') ? 'background: #009688; color: #fff !important; font-weight: 700;' : '' ?>">
+                     <a href="?switch_store=ALL" style="<?= $isGlobalScope ? 'background: #009688; color: #fff !important; font-weight: 700;' : '' ?>">
                         <i class="fa fa-globe" style="color: #38bdf8;"></i>
-                        <span>All Stores (Global View)</span>
+                        <span>All Stores & Warehouses (Global)</span>
                      </a>
                   </li>
                   <li class="divider"></li>
-                  <?php foreach ($topbarStores as $ts): ?>
+                  <?php endif; ?>
+
+                  <?php foreach ($topbarWarehouses as $wcode => $wh): 
+                     $isCurrentWh = ($isWhScope && $activeWhCode === $wcode);
+                  ?>
                      <li>
-                        <a href="?switch_store=<?= urlencode($ts['store_name']) ?>" style="<?= ($activeStoreName === $ts['store_name']) ? 'background: #009688; color: #fff !important; font-weight: 700;' : '' ?>">
-                           <i class="fa fa-store" style="color: #a855f7;"></i>
-                           <span><?= htmlspecialchars($ts['store_name']) ?> <small style="color: #94a3b8; font-size:10.5px;">(<?= htmlspecialchars($ts['location_name']) ?>)</small></span>
+                        <a href="?switch_warehouse=<?= urlencode($wcode) ?>" style="font-weight: 600; <?= $isCurrentWh ? 'background: #009688; color: #fff !important;' : 'background: rgba(245, 158, 11, 0.1); color: #f59e0b !important;' ?>">
+                           <i class="fa fa-cubes" style="color: <?= $isCurrentWh ? '#fff' : '#f59e0b' ?>;"></i>
+                           <span>Warehouse: <?= htmlspecialchars($wh['warehouse_name']) ?> <small>(All Stores)</small></span>
                         </a>
                      </li>
+                     <?php if (!empty($topbarStoresByWh[$wcode])): ?>
+                        <?php foreach ($topbarStoresByWh[$wcode] as $ts): 
+                           $isCurrentStore = (!$isWhScope && !$isGlobalScope && ($activeStoreName === $ts['store_name'] || ($activeStoreData['store_code'] ?? '') === $ts['store_code']));
+                        ?>
+                           <li>
+                              <a href="?switch_store=<?= urlencode($ts['store_code']) ?>" style="padding-left: 28px !important; <?= $isCurrentStore ? 'background: #009688; color: #fff !important; font-weight: 700;' : '' ?>">
+                                 <i class="fa fa-angle-right" style="color: #94a3b8; font-size: 11px;"></i>
+                                 <span><?= htmlspecialchars($ts['store_name']) ?> <small style="color: #94a3b8; font-size: 10.5px;">(<?= htmlspecialchars($ts['store_code']) ?>)</small></span>
+                              </a>
+                           </li>
+                        <?php endforeach; ?>
+                     <?php else: ?>
+                        <li style="padding: 4px 28px; font-size: 11px; color: #64748b; font-style: italic;">No stores in this warehouse</li>
+                     <?php endif; ?>
+                     <li class="divider"></li>
                   <?php endforeach; ?>
+
+                  <?php if (!empty($topbarUnassignedStores)): ?>
+                     <li class="tej-profile-menu-header" style="padding-top: 4px; padding-bottom: 4px;">
+                        <div class="name" style="font-size: 10.5px; text-transform: uppercase; color: #94a3b8;">Other Stores</div>
+                     </li>
+                     <?php foreach ($topbarUnassignedStores as $ts): 
+                        $isCurrentStore = (!$isWhScope && !$isGlobalScope && ($activeStoreName === $ts['store_name'] || ($activeStoreData['store_code'] ?? '') === $ts['store_code']));
+                     ?>
+                        <li>
+                           <a href="?switch_store=<?= urlencode($ts['store_code']) ?>" style="<?= $isCurrentStore ? 'background: #009688; color: #fff !important; font-weight: 700;' : '' ?>">
+                              <i class="fa fa-building" style="color: #10b981;"></i>
+                              <span><?= htmlspecialchars($ts['store_name']) ?> <small style="color: #94a3b8; font-size: 10.5px;">(<?= htmlspecialchars($ts['store_code']) ?>)</small></span>
+                           </a>
+                        </li>
+                     <?php endforeach; ?>
+                  <?php endif; ?>
                </ul>
                <?php endif; ?>
             </li>

@@ -23,10 +23,16 @@ $fields = array();
 if ($exportType) {
    $columns = 'purchage_date, bill_number, invoice_number, invoice_date, account_name, barcode_number, item_name, category, brand, size, qty, mou_name, rate, purchase_price, percent_discount, discount_amt, net_price, gst, gst_amount, taxable_amount, amount';
 } else {
-   $columns = 'id, purchage_date, bill_number, invoice_number, invoice_date, account_name, barcode_number, item_name, category, brand, size, qty, mou_name, rate, purchase_price, percent_discount, discount_amt, net_price, gst, gst_amount, taxable_amount, amount';
+   $columns = 'id, purchage_date, bill_number, invoice_number, invoice_date, account_name, barcode_number, item_name, category, brand, size, qty, transferred_qty, billed_qty, mou_name, rate, purchase_price, percent_discount, discount_amt, net_price, gst, gst_amount, taxable_amount, amount';
 }
 
 $query = "SELECT $columns FROM tbl_purchase WHERE id > 0";
+
+$ctx = get_current_store_context();
+$storeFilter = build_store_filter_sql('tbl_purchase', '', $params, $fields, $ctx);
+if (!empty($storeFilter)) {
+   $query .= " AND " . $storeFilter;
+}
 
 if ($formId == 'latestsearchForm') {
    $query .= " AND DATE(created_date) = ?";
@@ -77,7 +83,7 @@ $total_gst = 0.00;
 $total_amt = 0.00;
 if ($stmt) {
    while ($t_row = $stmt->fetch_assoc()) {
-      $total_qty += (int)($t_row['qty'] ?? 0);
+      $total_qty += get_purchase_row_available_qty($t_row);
       $total_gst += (float)($t_row['gst_amount'] ?? 0);
       $total_amt += (float)($t_row['amount'] ?? 0);
    }
@@ -136,7 +142,7 @@ if ($totalRecordsWithLimit > 0) {
          <td>' . htmlspecialchars($row['category'] ?? $row['item_type'] ?? '') . '</td>
          <td>' . htmlspecialchars($row['brand'] ?? '') . '</td>
          <td>' . htmlspecialchars($row['size'] ?? '') . '</td>
-         <td><span class="badge" style="background-color:#37475a;">' . htmlspecialchars($row['qty'] ?? '0') . '</span></td>
+         <td><span class="badge" style="background-color:#37475a;" title="Purchased: ' . (int)($row['qty'] ?? 0) . ' | Billed: ' . (int)($row['billed_qty'] ?? 0) . ' | Transferred: ' . (int)($row['transferred_qty'] ?? 0) . '">' . get_purchase_row_available_qty($row) . '</span></td>
          <td>' . htmlspecialchars($row['mou_name'] ?? '') . '</td>
          <td>' . htmlspecialchars($row['rate'] ?? '') . '</td>
          <td>' . htmlspecialchars($row['purchase_price'] ?? '') . '</td>

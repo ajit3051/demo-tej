@@ -51,6 +51,12 @@ if ($exportType) {
 
 $query = "SELECT $columns FROM tbl_bill WHERE id > 0";
 
+$ctx = get_current_store_context();
+$storeFilter = build_store_filter_sql('tbl_bill', '', $params, $fields, $ctx);
+if (!empty($storeFilter)) {
+   $query .= " AND " . $storeFilter;
+}
+
 if ($filterDate !== 'all') {
    $parsedDate = date('Y-m-d', strtotime($filterDate));
    if (!empty($parsedDate) && $parsedDate !== '1970-01-01') {
